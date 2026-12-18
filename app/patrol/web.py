@@ -389,7 +389,9 @@ class H(BaseHTTPRequestHandler):
             if not entry or not entry.get("from"):
                 raise ApiError(404, "見つかりません")
             kind = "allow_list" if b.get("list") == "allow" else "block_list"
-            val = entry["from"] if b.get("scope") != "domain" else domain_of(entry["from"])
+            val = domain_of(entry["from"]) if b.get("scope") == "domain" else entry["from"]
+            if not val:
+                raise ApiError(400, "差出人のドメインが分かりません")
             prefs = store.acc_prefs(acc)
             other = "block_list" if kind == "allow_list" else "allow_list"
             prefs[other] = [e for e in prefs[other] if e != val]

@@ -3,6 +3,8 @@
 let INFO = null, ME = null, RULES = [], TAB = "status", HIST_ALL = false, FOLDERS = null, REG = null;
 
 const GMAIL_RE = /@(gmail|googlemail)\.com$/i;
+// 多くの人が使う無料メールのドメイン(ドメインごと許可・拒否するときに確かめる)
+const FREE_RE = /^(gmail\.com|googlemail\.com|yahoo\.co\.jp|ymail\.ne\.jp|yahoo\.com|icloud\.com|me\.com|mac\.com|outlook\.(com|jp)|hotmail\.(com|co\.jp)|live\.(com|jp)|msn\.com|aol\.com|docomo\.ne\.jp|ezweb\.ne\.jp|au\.com|softbank\.ne\.jp|i\.softbank\.jp|ymobile\.ne\.jp|rakuten\.jp|proton\.me|protonmail\.com|gmx\.(com|net)|mail\.ru|qq\.com|163\.com)$/i;
 const MS_RE = /@(outlook|hotmail|live|msn|passport|windowslive)\.[a-z.]+$/i;
 const FIELD_NAMES = {
   from_addr: "差出人のアドレス", from_name: "差出人の名前", from_domain: "差出人のドメイン", to: "宛先(To・Cc)",
@@ -432,7 +434,8 @@ async function paneHistory() {
     <div class="tip"><b>ボタンの意味</b><ul>
       <li><b>迷惑メールではない</b>:学習させて、次から迷惑メールと判定しにくくします。${pop ? "POP では、サーバーに残っているメールだけ学習できます(削除したものは戻せません)。" : "あわせて、行った動作を元に戻します(受信箱へ戻す・印を外す・件名を戻す)。"}</li>
       <li><b>迷惑メールとして学習</b>:見逃した迷惑メールを学習させ、「迷惑メールの判定」で選んだ動作も行います。</li>
-      <li><b>許可へ / 拒否へ</b>:差出人のアドレスを許可リスト・拒否リストに入れます。</li></ul>
+      <li><b>許可へ / 拒否へ</b>:差出人のアドレスを許可リスト・拒否リストに入れます。</li>
+      <li><b>ドメインを許可へ / ドメインを拒否へ</b>:差出人のドメイン(@ より後ろ)を入れます。そのドメインと、その下のドメインから届くメールすべてが対象です。会社や取引先をまとめて通すときや、迷惑メール業者のドメインをまとめて止めるときに使います。gmail.com などの無料メールのドメインは、入れる前に確かめます。</li></ul>
       学習は、あなたのアカウント専用です(ほかの人の判定には影響しません)。何通か教えると効き始めます。</div>
     <label class="switch"><input type="checkbox" id="all" ${HIST_ALL ? "checked" : ""}>何もしなかったメールも表示する</label>
     <div id="hist"><p class="muted">読み込み中…</p></div>
@@ -456,7 +459,7 @@ async function paneHistory() {
       <div class="btns">
         ${canNot ? '<button class="small" data-o="not_spam">迷惑メールではない</button>' : ""}
         ${canSpam ? '<button class="small" data-o="spam">迷惑メールとして学習</button>' : ""}
-        ${h.from ? '<button class="small" data-l="allow">許可へ</button><button class="small" data-l="block">拒否へ</button>' : ""}
+        ${h.from ? `<button class="small" data-l="allow">許可へ</button><button class="small" data-l="block">拒否へ</button>${h.from.includes("@") ? `<button class="small" data-l="allow" data-s="domain" title="${esc(h.from.split("@").pop())} のすべての差出人">ドメインを許可へ</button><button class="small" data-l="block" data-s="domain" title="${esc(h.from.split("@").pop())} のすべての差出人">ドメインを拒否へ</button>` : ""}` : ""}
       </div></td>
     <td>${h.score == null ? "—" : h.score}</td></tr>`;
   }).join("")}</table>`;
@@ -467,7 +470,9 @@ async function paneHistory() {
       try { const x = await api("/api/history/op", { id, op: b.dataset.o }); toast(x.message); paneHistory(); } catch (e) { toast(e.message, true); b.disabled = false; }
     }));
     $$("button[data-l]", tr).forEach((b) => (b.onclick = async () => {
-      try { const x = await api("/api/history/list", { id, list: b.dataset.l }); ME.account = x.account; toast(`「${x.value}」を${b.dataset.l === "allow" ? "許可" : "拒否"}リストに入れました`); } catch (e) { toast(e.message, true); }
+      const dom = b.dataset.s === "domain", d = (b.closest("tr").querySelector(".sub").textContent.match(/@([^>\s]+)/) || [])[1] || "";
+      if (dom && FREE_RE.test(d) && !confirm(`${d} は多くの人が使う無料メールのドメインです。${b.dataset.l === "allow" ? "許可" : "拒否"}リストに入れると、${d} から届くメールすべてが${b.dataset.l === "allow" ? "通る(迷惑メールも)" : "止まる(必要なメールも)"}ようになります。それでも入れますか?`)) return;
+      try { const x = await api("/api/history/list", { id, list: b.dataset.l, scope: dom ? "domain" : "address" }); ME.account = x.account; toast(`「${x.value}」を${b.dataset.l === "allow" ? "許可" : "拒否"}リストに入れました${dom ? "(このドメインのすべての差出人)" : ""}`); } catch (e) { toast(e.message, true); }
     }));
   });
 }

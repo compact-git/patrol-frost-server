@@ -1,4 +1,4 @@
-# Patrol Frost Server v0.1.2
+# Patrol Frost Server v1.0.0
 
 メールボックスを数分おきに**見回って**、迷惑メールを片付ける常設サーバー用の部品です。
 利用者それぞれが、自分のメールアドレスとパスワードで画面に入り、自分のメールの見回りを設定します。
@@ -40,7 +40,7 @@ Debian / Raspberry Pi OS 12(bookworm)以降、または Ubuntu 22.04 以降で:
 curl -fsSL https://raw.githubusercontent.com/compact-git/patrol-frost-server/main/install.sh | sudo bash
 ```
 
-- 入るのは `VERSION` の版のタグ(`v0.1.2`)です。タグがまだ無いときは main の最新を入れます
+- 入るのは `VERSION` の版のタグ(`v1.0.0`)です。タグがまだ無いときは main の最新を入れます
 - 機種は自動で判定します(下の「対応する機種とメモリ」)
 - Docker が無ければ入れます。置き場所は `/opt/patrol-frost-server`、データは `/opt/patrol-frost-server/data` です
 - ポートを変えるときは `... | sudo bash -s -- --port 8586`
@@ -109,9 +109,9 @@ curl -fsSL https://raw.githubusercontent.com/compact-git/patrol-frost-server/mai
 
 `data/app`(アカウント・ルール・履歴・暗号化の鍵)と `data/filter`(学習データ)です。バックアップは `data` フォルダごと保存してください。`secret.key` を無くすと、保存したパスワードが読めなくなります(利用者がログインし直せば直ります)。
 
-## 実機での確認が必要な項目(v0.1.2 時点で未検証)
+## 実機での確認の状況(v1.0.0)
 
-この版は、手元の Linux 環境で、見回り・判定・画面の動作を Dovecot(IMAP / POP)と rspamd 3.8 で確かめています。次は未確認です。
+v1.0.0 は正式版です。見回り・判定・画面の動作は、Linux 環境で Dovecot(IMAP / POP)と rspamd 3.8 を使って確かめています。次の項目は実機でまだ確かめていないため、問題が見つかったら更新で直します。
 
 - [ ] Raspberry Pi 5 でのコンテナの作成(`debian:trixie-slim` から rspamd・Unbound・Valkey・Python を入れる)と起動
 - [ ] filter コンテナの中の Unbound で、公開ブラックリスト(Spamhaus など)の問い合わせが通ること(管理者画面の「状況」と、履歴の「点数の内訳」で確認)
