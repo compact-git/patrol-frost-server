@@ -1,4 +1,4 @@
-# Patrol Frost Server v0.1.1
+# Patrol Frost Server v0.1.2
 
 メールボックスを数分おきに**見回って**、迷惑メールを片付ける常設サーバー用の部品です。
 利用者それぞれが、自分のメールアドレスとパスワードで画面に入り、自分のメールの見回りを設定します。
@@ -34,13 +34,13 @@ Pi-hole の 53 番とも、filter コンテナの中の 53 番は別物なので
 
 ## 単体で入れる
 
-Debian / Raspberry Pi OS で:
+Debian / Raspberry Pi OS 12(bookworm)以降、または Ubuntu 22.04 以降で:
 
 ```
 curl -fsSL https://raw.githubusercontent.com/compact-git/patrol-frost-server/main/install.sh | sudo bash
 ```
 
-- 入るのは `VERSION` の版のタグ(`v0.1.1`)です。タグがまだ無いときは main の最新を入れます
+- 入るのは `VERSION` の版のタグ(`v0.1.2`)です。タグがまだ無いときは main の最新を入れます
 - 機種は自動で判定します(下の「対応する機種とメモリ」)
 - Docker が無ければ入れます。置き場所は `/opt/patrol-frost-server`、データは `/opt/patrol-frost-server/data` です
 - ポートを変えるときは `... | sudo bash -s -- --port 8586`
@@ -54,11 +54,12 @@ curl -fsSL https://raw.githubusercontent.com/compact-git/patrol-frost-server/mai
 | OS | 例 | メモリの設定 |
 |---|---|---|
 | 64bit(arm64・x86_64) | Pi 4 / Pi 5 の 64bit 版 Raspberry Pi OS、Debian の PC | 標準(standard):見回り 256MB・判定エンジン 640MB・学習データ 192MB |
-| 32bit の ARM(armhf) | Pi 2 / 3 / 4 の 32bit 版 Raspberry Pi OS | 節約(lite):見回り 160MB・判定エンジン 384MB・学習データ 96MB(**動作未確認**) |
+| 32bit の ARM(armv7l / armhf) | Pi 2 / 3 / 4 の 32bit 版 Raspberry Pi OS(bookworm 以降) | 節約(lite):見回り 160MB・判定エンジン 384MB・学習データ 96MB(**動作未確認**) |
 | メモリが 1.5GB 未満の機種 | Pi 3(1GB)など | 64bit でも節約(lite) |
 
 - OS の種類で判定します(64bit のカーネルで 32bit の OS を動かしている Pi も 32bit として扱います)
 - ARMv6 の機種(Pi Zero・Pi 1)と 32bit の PC(i386)には対応しません
+- 古い OS(Raspberry Pi OS の buster・bullseye など、Debian 11 以前)には入れられません。配布元が使えないことと、32bit の古い OS では新しいコンテナが時刻まわりの制限で正しく動かないためです。導入スクリプトが最初に理由を出して止まります
 - メモリが 900MB 未満の機種(Pi Zero 2 W など)は、`--force` を付けたときだけ入れます
 - 32bit では、迷惑メールの判定に使う高速な照合ライブラリ(Vectorscan)が使えないため、判定が 64bit より遅くなります
 - 自動の判定を変えるときは `--profile standard` か `--profile lite`(`.env` の `PFS_PROFILE`・`PFS_APP_MEM`・`PFS_FILTER_MEM`・`PFS_VALKEY_MEM` を書き換えます)
@@ -108,7 +109,7 @@ curl -fsSL https://raw.githubusercontent.com/compact-git/patrol-frost-server/mai
 
 `data/app`(アカウント・ルール・履歴・暗号化の鍵)と `data/filter`(学習データ)です。バックアップは `data` フォルダごと保存してください。`secret.key` を無くすと、保存したパスワードが読めなくなります(利用者がログインし直せば直ります)。
 
-## 実機での確認が必要な項目(v0.1.1 時点で未検証)
+## 実機での確認が必要な項目(v0.1.2 時点で未検証)
 
 この版は、手元の Linux 環境で、見回り・判定・画面の動作を Dovecot(IMAP / POP)と rspamd 3.8 で確かめています。次は未確認です。
 

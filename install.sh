@@ -4,12 +4,13 @@
 #   オプション: --tag vX.Y.Z(入れる版。タグがまだ無いときは main の最新を入れる) --port 8585(画面のポート)
 #               --dir /opt/patrol-frost-server(置き場所) --profile standard|lite(メモリの上限。ふつうは自動)
 #               --force(メモリが少ない機種でも入れる)
-# 対応: 64bit(arm64・x86_64)と、32bit の ARM(armhf。Pi 2 以降の 32bit 版 Raspberry Pi OS。動作未確認)
+# 対応: 64bit(arm64・x86_64)と、32bit の ARM(armv7l / armhf。Pi 2 以降の 32bit 版 Raspberry Pi OS。動作未確認)
+#       OS は Debian / Raspberry Pi OS 12(bookworm)以降、Ubuntu 22.04 以降
 # 2 回目以降に実行すると更新になります(データと .env はそのまま残します)。
 # Copyright (c) compact — MIT License
 set -euo pipefail
 
-VERSION=0.1.1
+VERSION=0.1.2
 REPO=compact-git/patrol-frost-server
 TAG="v$VERSION"
 PORT=""
@@ -32,6 +33,24 @@ say() { printf '\n[patrol-frost] %s\n' "$*"; }
 die() { printf '\n[patrol-frost] 中止: %s\n' "$*" >&2; exit 1; }
 
 [ "$(id -u)" = 0 ] || die "root で実行してください(sudo bash ...)"
+# ---- OS の版 ----
+# Docker と、コンテナの土台(Debian 13)を動かすには、新しめの OS が要る
+. /etc/os-release 2>/dev/null || true
+OSV=${VERSION_ID%%.*}
+OSV=${OSV:-0}
+case "${ID:-}" in
+  debian|raspbian) MIN=12 ;;
+  ubuntu) MIN=22 ;;
+  *) MIN=0 ;;
+esac
+if [ "$MIN" -gt 0 ] && [ "$OSV" -lt "$MIN" ]; then
+  die "この OS(${PRETTY_NAME:-不明})は古すぎるため入れられません。
+  Debian / Raspberry Pi OS は 12(bookworm)以降、Ubuntu は 22.04 以降が必要です。
+  ・古い OS はサポートが終わっていて、Docker を入れるための配布元が使えません
+  ・32bit の古い OS では、新しいコンテナが時刻まわりの制限で正しく動かないことが知られています
+  Raspberry Pi Imager で新しい Raspberry Pi OS(できれば 64bit 版)を入れ直してから実行してください。"
+fi
+
 # ---- 機種の判定 ----
 # OS の種類(dpkg)で判定する。64bit のカーネルで 32bit の OS を動かしている Pi も 32bit として扱う
 ARCH=$(dpkg --print-architecture 2>/dev/null || uname -m)
@@ -43,7 +62,7 @@ case "$ARCH" in
   armhf|armv7l)
     [ "$MACH" = armv6l ] && die "ARMv6 の機種(Pi Zero・Pi 1)には対応していません(Docker の土台のイメージが動きません)"
     AUTO=lite
-    say "32bit の OS(armhf)です。自動ではメモリの上限を下げた設定(lite)にします。32bit での動作は確かめていません(自己責任でお使いください)"
+    say "32bit の OS(armv7l / armhf)です。自動ではメモリの上限を下げた設定(lite)にします。32bit での動作は確かめていません(自己責任でお使いください)"
     say "32bit では迷惑メールの判定が 64bit より遅くなります。アカウントが多いときは、見回りの間隔を長めにしてください" ;;
   *) die "この OS($ARCH / $MACH)には対応していません(arm64・x86_64・armhf)" ;;
 esac
@@ -60,7 +79,7 @@ case "$PROFILE" in ""|standard|lite) ;; *) die "--profile は standard か lite 
 # ---- Docker ----
 if ! command -v docker >/dev/null 2>&1; then
   say "Docker を入れます"
-  apt-get update -q
+  apt-get update -q || die "ソフトの一覧(apt-get update)を取れませんでした。OS の配布元の設定(/etc/apt/sources.list)か、ネットワークを確かめてください"
   DEBIAN_FRONTEND=noninteractive apt-get install -y -q docker.io docker-compose || die "Docker を入れられませんでした"
   systemctl enable --now docker
 fi
