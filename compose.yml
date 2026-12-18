@@ -16,6 +16,8 @@ services:
       PFS_RSPAMD_CTRL: http://filter:11334
       PFS_ADMIN_PASSWORD: ${PFS_ADMIN_PASSWORD:-}
       PFS_TRUST_PROXY: ${PFS_TRUST_PROXY:-0}
+      PFS_PROFILE: ${PFS_PROFILE:-standard}
+      PFS_MEM_INFO: "${PFS_APP_MEM:-256m}/${PFS_FILTER_MEM:-640m}"
     ports:
       - "${PFS_BIND:-0.0.0.0}:${PFS_PORT:-8585}:8585"
     volumes:
@@ -23,7 +25,7 @@ services:
     depends_on:
       - filter
     restart: unless-stopped
-    mem_limit: 256m
+    mem_limit: ${PFS_APP_MEM:-256m}
     logging: {driver: json-file, options: {max-size: "1m", max-file: "3"}}
 
   filter:
@@ -33,8 +35,9 @@ services:
     environment:
       TZ: ${TZ:-Asia/Tokyo}
       PFS_DNS_FORWARD: ${PFS_DNS_FORWARD:-}
+      PFS_VALKEY_MEM: ${PFS_VALKEY_MEM:-192mb}
     volumes:
       - ${PFS_DATA_DIR:-./data}/filter:/data
     restart: unless-stopped
-    mem_limit: 640m
+    mem_limit: ${PFS_FILTER_MEM:-640m}
     logging: {driver: json-file, options: {max-size: "1m", max-file: "3"}}

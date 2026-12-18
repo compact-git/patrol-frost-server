@@ -58,12 +58,14 @@ function overview() {
     <h2>状況</h2>
     <div class="stats">
       <div class="stat"><span>判定エンジン(rspamd)</span><b>${f.ok ? '<span style="color:var(--ok)">動作中</span>' : '<span style="color:var(--ng)">止まっています</span>'}</b>${f.ok ? `<span>版 ${esc(f.version)}</span>` : ""}</div>
+      <div class="stat"><span>動作モード</span><b>${OV.profile === "lite" ? "メモリ節約" : "標準"}</b><span>${esc(OV.arch)}${OV.mem ? ` ・ 上限 ${esc(OV.mem.replace("/", " / "))}` : ""}</span></div>
       <div class="stat"><span>登録アカウント</span><b>${accs.length}</b></div>
       <div class="stat"><span>エラー・停止中</span><b>${err}</b></div>
       <div class="stat"><span>判定した通数(起動してから)</span><b>${f.ok ? f.scanned.toLocaleString() : "—"}</b></div>
       <div class="stat"><span>学習した通数(起動してから)</span><b>${f.ok ? f.learned.toLocaleString() : "—"}</b></div>
     </div>
     ${f.ok ? "" : `<div class="tip ng">判定エンジンに問い合わせできません(${esc(f.error || "")})。filter コンテナが起動中か確かめてください。起動直後は 1 分ほどかかります。止まっているあいだも見回りは続き、許可・拒否リストと、点数を使わないルールだけが働きます。</div>`}
+    ${OV.profile === "lite" ? `<div class="tip warn"><b>メモリ節約モードで動いています</b>(32bit の OS か、メモリが 1.5GB 未満の機種のため、導入時に自動で選びました)。判定エンジンが使えるメモリが少ないので、登録アカウントは 10 個くらいまで、見回りの間隔は 3 分以上を目安にしてください(「設定」の「見回りの間隔の下限」で決められます)。32bit の OS(armhf)では、迷惑メールの判定が 64bit より遅くなります。</div>` : ""}
     <div class="actions"><button id="rl">表示を更新</button></div>
   </div>
   <div class="card">

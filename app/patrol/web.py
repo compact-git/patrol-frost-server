@@ -530,7 +530,10 @@ class H(BaseHTTPRequestHandler):
                              "interval_min": a["interval_min"], "stat_checked": a["stat_checked"],
                              "stat_acted": a["stat_acted"], "created": a["created"],
                              "rules": (store.q1("SELECT COUNT(*) AS n FROM rules WHERE account_id=?", (a["id"],)) or {}).get("n", 0)})
-            return {"settings": store.all_settings(), "accounts": accs, "filter": rspamd_status(), "version": VERSION}
+            import platform
+            return {"settings": store.all_settings(), "accounts": accs, "filter": rspamd_status(), "version": VERSION,
+                    "profile": os.environ.get("PFS_PROFILE", "standard"), "mem": os.environ.get("PFS_MEM_INFO", ""),
+                    "arch": platform.machine()}
         raise ApiError(404, "見つかりません")
 
     def admin_post(self, p, b):

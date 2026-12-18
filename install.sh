@@ -1,22 +1,29 @@
 #!/bin/bash
 # Patrol Frost Server — 単体で入れる・更新するスクリプト(Debian / Raspberry Pi OS、arm64・x86_64)
 # 使い方: curl -fsSL https://raw.githubusercontent.com/compact-git/patrol-frost-server/main/install.sh | sudo bash
-#   オプション: --tag vX.Y.Z(入れる版。タグがまだ無いときは main の最新を入れる) --port 8585(画面のポート) --dir /opt/patrol-frost-server(置き場所)
+#   オプション: --tag vX.Y.Z(入れる版。タグがまだ無いときは main の最新を入れる) --port 8585(画面のポート)
+#               --dir /opt/patrol-frost-server(置き場所) --profile standard|lite(メモリの上限。ふつうは自動)
+#               --force(メモリが少ない機種でも入れる)
+# 対応: 64bit(arm64・x86_64)と、32bit の ARM(armhf。Pi 2 以降の 32bit 版 Raspberry Pi OS。動作未確認)
 # 2 回目以降に実行すると更新になります(データと .env はそのまま残します)。
 # Copyright (c) compact — MIT License
 set -euo pipefail
 
-VERSION=0.1.0
+VERSION=0.1.1
 REPO=compact-git/patrol-frost-server
 TAG="v$VERSION"
 PORT=""
 DIR=/opt/patrol-frost-server
+PROFILE=""
+FORCE=0
 
 while [ $# -gt 0 ]; do
   case "$1" in
     --tag) TAG="$2"; shift 2 ;;
     --port) PORT="$2"; shift 2 ;;
     --dir) DIR="$2"; shift 2 ;;
+    --profile) PROFILE="$2"; shift 2 ;;
+    --force) FORCE=1; shift ;;
     *) echo "知らないオプションです: $1" >&2; exit 2 ;;
   esac
 done
@@ -25,7 +32,30 @@ say() { printf '\n[patrol-frost] %s\n' "$*"; }
 die() { printf '\n[patrol-frost] 中止: %s\n' "$*" >&2; exit 1; }
 
 [ "$(id -u)" = 0 ] || die "root で実行してください(sudo bash ...)"
-case "$(uname -m)" in aarch64|arm64|x86_64|amd64) ;; *) die "この CPU($(uname -m))には対応していません(arm64 か x86_64)" ;; esac
+# ---- 機種の判定 ----
+# OS の種類(dpkg)で判定する。64bit のカーネルで 32bit の OS を動かしている Pi も 32bit として扱う
+ARCH=$(dpkg --print-architecture 2>/dev/null || uname -m)
+MACH=$(uname -m)
+MEM_MB=$(awk '/^MemTotal:/{print int($2/1024)}' /proc/meminfo)
+AUTO=standard
+case "$ARCH" in
+  arm64|aarch64|amd64|x86_64) ;;
+  armhf|armv7l)
+    [ "$MACH" = armv6l ] && die "ARMv6 の機種(Pi Zero・Pi 1)には対応していません(Docker の土台のイメージが動きません)"
+    AUTO=lite
+    say "32bit の OS(armhf)です。自動ではメモリの上限を下げた設定(lite)にします。32bit での動作は確かめていません(自己責任でお使いください)"
+    say "32bit では迷惑メールの判定が 64bit より遅くなります。アカウントが多いときは、見回りの間隔を長めにしてください" ;;
+  *) die "この OS($ARCH / $MACH)には対応していません(arm64・x86_64・armhf)" ;;
+esac
+# メモリが少ない機種(1.5GB 未満)は、64bit でも節約の設定にする
+if [ "${MEM_MB:-0}" -lt 1500 ]; then
+  AUTO=lite
+  say "メモリが ${MEM_MB}MB なので、自動ではメモリの上限を下げた設定(lite)にします"
+fi
+if [ "${MEM_MB:-0}" -lt 900 ] && [ "$FORCE" != 1 ]; then
+  die "メモリが ${MEM_MB}MB しかありません。1GB 以上を推奨します。それでも入れるときは --force を付けてください(ほかのソフトと同居すると、動かなくなることがあります)"
+fi
+case "$PROFILE" in ""|standard|lite) ;; *) die "--profile は standard か lite です" ;; esac
 
 # ---- Docker ----
 if ! command -v docker >/dev/null 2>&1; then
@@ -61,14 +91,30 @@ cp -a "$SRC"/. "$DIR"/
 cd "$DIR"
 
 # ---- 設定 ----
+FIRST=0
 if [ ! -f .env ]; then
+  FIRST=1
   cp .env.example .env
   TZNAME=$(timedatectl show -p Timezone --value 2>/dev/null || echo Asia/Tokyo)
   sed -i "s#^TZ=.*#TZ=${TZNAME:-Asia/Tokyo}#" .env
 fi
+set_env() {   # .env の KEY を VAL にする(無ければ足す)
+  if grep -qE "^$1=" .env; then sed -i "s#^$1=.*#$1=$2#" .env; else echo "$1=$2" >> .env; fi
+}
 if [ -n "$PORT" ]; then
-  sed -i "s#^PFS_PORT=.*#PFS_PORT=$PORT#" .env
+  set_env PFS_PORT "$PORT"
 fi
+# メモリの上限:--profile を付けたとき・はじめて入れるとき・前の版の .env で未設定のときに決める
+if [ -n "$PROFILE" ] || ! grep -qE '^PFS_PROFILE=' .env || [ "${FIRST:-0}" = 1 ]; then
+  P=${PROFILE:-$AUTO}
+  set_env PFS_PROFILE "$P"
+  if [ "$P" = lite ]; then
+    set_env PFS_APP_MEM 160m; set_env PFS_FILTER_MEM 384m; set_env PFS_VALKEY_MEM 96mb
+  else
+    set_env PFS_APP_MEM 256m; set_env PFS_FILTER_MEM 640m; set_env PFS_VALKEY_MEM 192mb
+  fi
+fi
+say "メモリの設定: $(grep -E '^PFS_PROFILE=' .env | cut -d= -f2)(見回り $(grep -E '^PFS_APP_MEM=' .env | cut -d= -f2) / 判定エンジン $(grep -E '^PFS_FILTER_MEM=' .env | cut -d= -f2))"
 PORT=$(grep -E '^PFS_PORT=' .env | cut -d= -f2)
 PORT=${PORT:-8585}
 

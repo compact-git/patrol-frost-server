@@ -14,7 +14,7 @@ if [ -n "${PFS_DNS_FORWARD:-}" ]; then
 fi
 unbound -d -c /run/unbound.conf &
 runuser -u valkey -- valkey-server --bind 127.0.0.1 --port 6379 --dir /data/valkey \
-  --save 300 10 --appendonly no --maxmemory 192mb --maxmemory-policy noeviction \
+  --save 300 10 --appendonly no --maxmemory "${PFS_VALKEY_MEM:-192mb}" --maxmemory-policy noeviction \
   --protected-mode yes --daemonize no --logfile "" &
 for i in $(seq 1 30); do valkey-cli -p 6379 ping >/dev/null 2>&1 && break; sleep 1; done
 rspamd -f -u _rspamd -g _rspamd &
