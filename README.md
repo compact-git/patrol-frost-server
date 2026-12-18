@@ -37,9 +37,10 @@ Pi-hole の 53 番とも、filter コンテナの中の 53 番は別物なので
 Debian / Raspberry Pi OS(arm64・x86_64)で:
 
 ```
-curl -fsSL https://raw.githubusercontent.com/compact-git/patrol-frost-server/v0.1.0/install.sh | sudo bash
+curl -fsSL https://raw.githubusercontent.com/compact-git/patrol-frost-server/main/install.sh | sudo bash
 ```
 
+- 入るのは `VERSION` の版のタグ(`v0.1.0`)です。タグがまだ無いときは main の最新を入れます
 - Docker が無ければ入れます。置き場所は `/opt/patrol-frost-server`、データは `/opt/patrol-frost-server/data` です
 - ポートを変えるときは `... | sudo bash -s -- --port 8586`
 - もう一度実行すると更新になります(データと `.env` は残ります)

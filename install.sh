@@ -1,7 +1,7 @@
 #!/bin/bash
 # Patrol Frost Server — 単体で入れる・更新するスクリプト(Debian / Raspberry Pi OS、arm64・x86_64)
-# 使い方: curl -fsSL https://raw.githubusercontent.com/compact-git/patrol-frost-server/v0.1.0/install.sh | sudo bash
-#   オプション: --tag vX.Y.Z(入れる版) --port 8585(画面のポート) --dir /opt/patrol-frost-server(置き場所)
+# 使い方: curl -fsSL https://raw.githubusercontent.com/compact-git/patrol-frost-server/main/install.sh | sudo bash
+#   オプション: --tag vX.Y.Z(入れる版。タグがまだ無いときは main の最新を入れる) --port 8585(画面のポート) --dir /opt/patrol-frost-server(置き場所)
 # 2 回目以降に実行すると更新になります(データと .env はそのまま残します)。
 # Copyright (c) compact — MIT License
 set -euo pipefail
@@ -49,7 +49,10 @@ say "$TAG を取得します"
 mkdir -p "$DIR"
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
-curl -fsSL "https://codeload.github.com/$REPO/tar.gz/refs/tags/$TAG" -o "$TMP/src.tgz" || die "$TAG を取得できませんでした"
+if ! curl -fsSL "https://codeload.github.com/$REPO/tar.gz/refs/tags/$TAG" -o "$TMP/src.tgz"; then
+  say "$TAG のタグが見つからないので、main の最新を入れます"
+  curl -fsSL "https://codeload.github.com/$REPO/tar.gz/refs/heads/main" -o "$TMP/src.tgz" || die "取得できませんでした"
+fi
 tar xzf "$TMP/src.tgz" -C "$TMP"
 SRC=$(find "$TMP" -mindepth 1 -maxdepth 1 -type d | head -n1)
 # データ(data/)と設定(.env)は残して、それ以外を入れ替える
