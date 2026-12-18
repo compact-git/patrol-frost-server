@@ -1,0 +1,75 @@
+{
+ "intro": "Patrol Frost Server が使っているソフトウェアとサービスです。",
+ "items": [
+  {
+   "name": "Patrol Frost Server",
+   "copyright": "Copyright (c) compact",
+   "use": "このソフト本体(見回り・画面)",
+   "license": "MIT",
+   "url": "https://github.com/compact-git/patrol-frost-server"
+  },
+  {
+   "name": "rspamd",
+   "copyright": "Copyright (c) Vsevolod Stakhov",
+   "use": "迷惑メールの判定(点数・学習)",
+   "license": "Apache License 2.0",
+   "url": "https://rspamd.com"
+  },
+  {
+   "name": "Unbound",
+   "copyright": "Copyright (c) NLnet Labs",
+   "use": "判定用の DNS(ブラックリストの問い合わせ)",
+   "license": "BSD 3-Clause",
+   "url": "https://nlnetlabs.nl/projects/unbound/"
+  },
+  {
+   "name": "Valkey",
+   "copyright": "Copyright (c) Valkey contributors(一部 Redis Ltd.)",
+   "use": "学習データの保存",
+   "license": "BSD 3-Clause",
+   "url": "https://valkey.io"
+  },
+  {
+   "name": "Python",
+   "copyright": "Copyright (c) Python Software Foundation",
+   "use": "見回り・画面の実行",
+   "license": "PSF License",
+   "url": "https://www.python.org"
+  },
+  {
+   "name": "cryptography(python3-cryptography)",
+   "copyright": "Copyright (c) Individual contributors",
+   "use": "保存するパスワードの暗号化",
+   "license": "Apache License 2.0 / BSD 3-Clause(どちらか)",
+   "url": "https://cryptography.io"
+  },
+  {
+   "name": "Debian(debian:trixie-slim と各パッケージ)",
+   "copyright": "Debian プロジェクトと各作者",
+   "use": "コンテナの土台(rspamd・Unbound・Valkey・Python などは Debian のパッケージを使用)",
+   "license": "各パッケージのライセンス(/usr/share/doc/*/copyright)",
+   "url": "https://www.debian.org"
+  },
+  {
+   "name": "dns-root-data",
+   "copyright": "IANA",
+   "use": "DNS のルートサーバーの一覧",
+   "license": "公開データ(Debian パッケージの表示に従う)",
+   "url": "https://www.iana.org/domains/root/files"
+  },
+  {
+   "name": "Docker / Docker Compose",
+   "copyright": "Copyright (c) Docker, Inc.",
+   "use": "コンテナの実行(このソフトには含まれません)",
+   "license": "Apache License 2.0",
+   "url": "https://www.docker.com"
+  }
+ ],
+ "notes": [
+  "rspamd は判定のときに、インターネットの公開ブラックリスト(Spamhaus などの DNSBL)と、rspamd プロジェクトの公開照合サーバー(fuzzy)に問い合わせます。これらは各提供元の利用条件に従います(多くは、個人や小規模・非商用の利用は無料。商用や大量の問い合わせは有料の契約が必要な場合があります)。",
+  "rspamd などが内部で使うライブラリ(LuaJIT・Hyperscan/Vectorscan・ICU など)のライセンスは、コンテナ内の各 Debian パッケージの著作権表示(/usr/share/doc/<パッケージ名>/copyright)に従います。",
+  "Gmail・Google は Google LLC の、Microsoft・Outlook は Microsoft Corporation の商標です。このソフトはそれらの会社とは関係ありません。",
+  "本ソフトはサポートしません。自己責任でご利用ください。"
+ ],
+ "mit": "MIT License\n\nCopyright (c) compact\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE.\n"
+}

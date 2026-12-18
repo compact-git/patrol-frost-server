@@ -1,0 +1,40 @@
+# Patrol Frost Server(メールの見回り)
+# 外に出すポートは画面の 1 つだけ(既定 8585)。判定エンジン(rspamd・DNS・学習データ)は
+# Docker の内部ネットワークだけで動き、Pi のポート(53 番など)は使わない。
+# 値は .env で変えられる(.env.example を参照)。Multi Frost Server に組み込むときも同じ compose を使う。
+name: ${PFS_PROJECT:-patrol-frost}
+
+services:
+  app:
+    build: ./app
+    image: patrol-frost-app:${PFS_IMAGE_TAG:-local}
+    container_name: ${PFS_PREFIX:-pfs}-app
+    environment:
+      TZ: ${TZ:-Asia/Tokyo}
+      PFS_DATA: /data
+      PFS_RSPAMD: http://filter:11333
+      PFS_RSPAMD_CTRL: http://filter:11334
+      PFS_ADMIN_PASSWORD: ${PFS_ADMIN_PASSWORD:-}
+      PFS_TRUST_PROXY: ${PFS_TRUST_PROXY:-0}
+    ports:
+      - "${PFS_BIND:-0.0.0.0}:${PFS_PORT:-8585}:8585"
+    volumes:
+      - ${PFS_DATA_DIR:-./data}/app:/data
+    depends_on:
+      - filter
+    restart: unless-stopped
+    mem_limit: 256m
+    logging: {driver: json-file, options: {max-size: "1m", max-file: "3"}}
+
+  filter:
+    build: ./filter
+    image: patrol-frost-filter:${PFS_IMAGE_TAG:-local}
+    container_name: ${PFS_PREFIX:-pfs}-filter
+    environment:
+      TZ: ${TZ:-Asia/Tokyo}
+      PFS_DNS_FORWARD: ${PFS_DNS_FORWARD:-}
+    volumes:
+      - ${PFS_DATA_DIR:-./data}/filter:/data
+    restart: unless-stopped
+    mem_limit: 640m
+    logging: {driver: json-file, options: {max-size: "1m", max-file: "3"}}

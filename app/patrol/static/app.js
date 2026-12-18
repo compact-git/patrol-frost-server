@@ -1,0 +1,542 @@
+// Patrol Frost Server — 個人用画面。Copyright (c) compact
+"use strict";
+let INFO = null, ME = null, RULES = [], TAB = "status", HIST_ALL = false, FOLDERS = null, REG = null;
+
+const GMAIL_RE = /@(gmail|googlemail)\.com$/i;
+const MS_RE = /@(outlook|hotmail|live|msn|passport|windowslive)\.[a-z.]+$/i;
+const FIELD_NAMES = {
+  from_addr: "差出人のアドレス", from_name: "差出人の名前", from_domain: "差出人のドメイン", to: "宛先(To・Cc)",
+  subject: "件名", body: "本文", attach: "添付ファイルの名前", score: "迷惑メールの点数", size_kb: "大きさ(KB)",
+};
+const TEXT_OPS = { contains: "を含む", not_contains: "を含まない", equals: "と一致する", starts: "で始まる", ends: "で終わる", regex: "に当てはまる(正規表現)" };
+const NUM_OPS = { ge: "以上", lt: "より小さい" };
+const SYM = {
+  BAYES_SPAM: "学習結果:迷惑メールに似ている", BAYES_HAM: "学習結果:ふつうのメールに似ている",
+  R_SPF_FAIL: "送信元の確認(SPF)に失敗", R_SPF_SOFTFAIL: "送信元の確認(SPF)があやしい", R_SPF_ALLOW: "送信元の確認(SPF)に成功",
+  R_DKIM_REJECT: "電子署名(DKIM)が不正", R_DKIM_ALLOW: "電子署名(DKIM)が正しい",
+  DMARC_POLICY_REJECT: "なりすまし対策(DMARC)で拒否されるべきメール", DMARC_POLICY_QUARANTINE: "なりすまし対策(DMARC)で隔離されるべきメール",
+  DMARC_POLICY_ALLOW: "なりすまし対策(DMARC)に合格", FORGED_SENDER: "差出人が偽装されている可能性",
+  RBL_SPAMHAUS_ZEN: "送信元 IP がブラックリスト(Spamhaus)に載っている", RBL_SPAMCOP: "送信元 IP がブラックリスト(SpamCop)に載っている",
+  RBL_MAILSPIKE_BAD: "送信元 IP の評判が悪い", RECEIVED_SPAMHAUS_XBL: "途中の IP がブラックリストに載っている",
+  DBL_SPAM: "本文の URL のドメインがブラックリストに載っている", URIBL_BLACK: "本文の URL がブラックリストに載っている",
+  SURBL_BLOCKED: "本文の URL がブラックリストに載っている", PHISHING: "フィッシング(偽サイトへの誘導)の疑い",
+  FUZZY_DENIED: "よく出回っている迷惑メールとよく似ている", MIME_HTML_ONLY: "HTML だけで本文の文字が無い",
+  HFILTER_HOSTNAME_UNKNOWN: "送信元のホスト名が分からない", MISSING_MID: "Message-ID が無い", MISSING_DATE: "日付が無い",
+  FROM_NEQ_ENVFROM: "差出人と返送先が違う", SUBJ_ALL_CAPS: "件名が大文字ばかり", R_SUSPICIOUS_URL: "あやしい URL",
+};
+
+function actLabel(a) { return a === "none" ? "何もしない" : (INFO.actions[a] || {}).label || a; }
+function proto() { return ME ? ME.account.protocol : "imap"; }
+function actOptions(sel, { exclude = [] } = {}) {
+  return Object.entries(INFO.actions).filter(([k]) => !exclude.includes(k)).map(([k, v]) => {
+    const ok = proto() === "imap" ? v.imap : v.pop;
+    return `<option value="${k}" ${k === sel ? "selected" : ""} ${ok ? "" : "disabled"}>${esc(v.label)}${ok ? "" : "(IMAP 専用)"}</option>`;
+  }).join("");
+}
+
+async function boot() {
+  $("#logo").innerHTML = LOGO + `<div>Patrol Frost<small>メールの見回り</small></div>`;
+  try { INFO = await api("/api/info"); } catch (e) { $("#app").innerHTML = `<div class="card"><p class="tip ng">${esc(e.message)}</p></div>`; return; }
+  footer(INFO.version);
+  $("#logout").onclick = async () => { await api("/api/logout", {}); ME = null; location.reload(); };
+  if (!INFO.user_page) return closedView();
+  await loadMe();
+}
+
+async function loadMe() {
+  try {
+    const r = await api("/api/me");
+    ME = r; RULES = r.rules;
+    $("#who").textContent = ME.account.email;
+    $("#logout").classList.remove("hidden");
+    render();
+  } catch (e) {
+    if (e.status === 401) return loginView();
+    if (e.status === 403) return closedView();
+    $("#app").innerHTML = `<div class="card"><p class="tip ng">${esc(e.message)}</p></div>`;
+  }
+}
+
+function closedView() {
+  $("#app").innerHTML = `<div class="card"><h2>個人用画面は止まっています</h2>
+  <p class="lead">このサーバーの管理者が、個人用画面を使えないようにしています。見回りの設定を変えたいときは、管理者に相談してください。</p></div>`;
+}
+
+// ================= ログイン =================
+function loginView(prefill = "") {
+  $("#who").textContent = ""; $("#logout").classList.add("hidden");
+  $("#app").innerHTML = `
+  <div class="card">
+    <h2>メールの見回りにログイン</h2>
+    <p class="lead">このサーバー(Patrol Frost Server)が、あなたのメールボックスを数分おきに見回り、迷惑メールに印を付けたり、迷惑メールフォルダへ移したり、削除したりします。メールソフトやスマホの設定は変えずに使えます。</p>
+    <label for="em">メールアドレス</label>
+    <input type="email" id="em" autocomplete="username" placeholder="例:taro@example.com" value="${esc(prefill)}">
+    <label for="pw">パスワード <span class="muted">(メールソフトに入れているものと同じ。Gmail はアプリパスワード)</span></label>
+    <input type="password" id="pw" autocomplete="current-password">
+    <div id="logintips"></div>
+    <div class="actions"><button class="primary" id="go">ログイン(はじめての方は登録へ進みます)</button></div>
+    <div class="tip">
+      <b>パスワードの扱い</b>:このサーバーは、入れたパスワードで<b>あなたのメールサーバーに実際にログインできるか</b>を確かめて本人と判断します。見回りにも同じパスワードを使うので、サーバーの中に暗号化して保存します。メールのパスワードを変えたら、この画面に新しいパスワードでログインし直してください(見回りも新しいパスワードに切り替わります)。
+    </div>
+    ${INFO.allowed_domains ? `<div class="tip">このサーバーに登録できるのは、次のドメインのメールアドレスだけです:<b>${esc(INFO.allowed_domains.split("\n").join("、"))}</b></div>` : ""}
+  </div>`;
+  const tips = () => {
+    const v = $("#em").value.trim();
+    $("#logintips").innerHTML = MS_RE.test(v) ? msTip() : GMAIL_RE.test(v) ? gmailTip("imap") : "";
+  };
+  $("#em").oninput = tips; tips();
+  const go = async () => {
+    const email = $("#em").value.trim(), password = $("#pw").value;
+    if (!email || !password) return toast("メールアドレスとパスワードを入れてください", true);
+    $("#go").disabled = true;
+    try {
+      const r = await api("/api/login", { email, password });
+      if (r.need_register) return registerView(email, password, r);
+      if (r.note) toast(r.note);
+      await loadMe();
+    } catch (e) {
+      toast(e.message, true);
+      if (e.data && e.data.gmail) $("#logintips").innerHTML = gmailTip("imap");
+    } finally { const b = $("#go"); if (b) b.disabled = false; }
+  };
+  $("#go").onclick = go;
+  $("#pw").onkeydown = (ev) => { if (ev.key === "Enter") go(); };
+}
+
+function msTip() {
+  return `<div class="tip warn"><b>Microsoft のアカウント(Outlook.com・Hotmail・Live・Microsoft 365)には対応していません。</b><br>
+  Microsoft はパスワードでの IMAP / POP ログインを廃止していて、サーバーの管理者側で追加の登録作業が必要になるためです。ほかのメールアドレスでご利用ください。</div>`;
+}
+
+function gmailTip(p) {
+  return `<div class="tip"><b>Gmail をお使いの方へ:ふだんのパスワードではなく「アプリパスワード」を使います</b>
+  <ol>
+    <li>パソコンかスマホのブラウザで Google アカウントの「セキュリティ」を開き、<b>2 段階認証プロセス</b>をオンにします(オンになっていないと、アプリパスワードを作れません)。</li>
+    <li>ブラウザで <b>myaccount.google.com/apppasswords</b> を開きます(Google アカウントの検索欄で「アプリ パスワード」と探しても出ます)。</li>
+    <li>アプリの名前に「Patrol Frost」など分かりやすい名前を入れて「作成」を押します。</li>
+    <li>表示された <b>16 文字</b>を、この画面のパスワード欄に入れます(空白は入れても入れなくても構いません)。この 16 文字は一度しか表示されないので、ここに入れたら閉じて大丈夫です。</li>
+    ${p === "pop" ? `<li><b>POP で使う場合だけ</b>:Gmail の「設定 → すべての設定を表示 → メール転送と POP/IMAP」で「すべてのメールで POP を有効にする」か「今後受信するメールで POP を有効にする」を選び、「POP でメールにアクセスする場合」を<b>「Gmail のメールを削除する」</b>にして保存します。ここが「Gmail のメールを受信トレイに残す」のままだと、見回りが削除しても Gmail に残ります。</li>` : ""}
+  </ol>
+  <span class="muted">アプリパスワードが作れないとき:2 段階認証がオフ、セキュリティキーだけで 2 段階認証している、高度な保護機能を使っている、会社・学校のアカウントで管理者が禁止している、のどれかです。不要になったら、同じページからいつでも削除できます(削除すると見回りは止まります)。</span></div>`;
+}
+
+// ================= 登録 =================
+function registerView(email, password, r) {
+  REG = { email, password, gmail: !!r.gmail };
+  $("#app").innerHTML = `
+  <div class="card">
+    <h2>はじめての登録</h2>
+    <p class="lead"><b>${esc(email)}</b> はまだ登録されていません。3 つの手順で見回りを始めます。</p>
+    <ol class="steps">
+      <li><b>受信方式を選びます</b>(あとから変えるときは、登録を削除して登録し直します)
+        <div class="choice">
+          <label><input type="radio" name="proto" value="imap" checked>IMAP(おすすめ)
+            <small>メールをサーバーに置いたまま読む方式です。スマホとパソコンで同じ受信箱が見えているなら、たいていこちらです。印を付ける・件名に [spam] を付ける・迷惑メールフォルダへ移す・削除など、<b>すべての動作</b>が使えます。</small></label>
+          <label><input type="radio" name="proto" value="pop">POP
+            <small>メールソフトがメールを受け取って、パソコンやスマホに保存する方式です。プロバイダーのメールで IMAP が使えない(有料)場合など。POP ではサーバー上のメールに印を付けたり移したりできないため、使える動作は<b>「すぐに削除する」と「記録だけ」</b>です。</small></label>
+        </div>
+      </li>
+      <li><b>メールサーバーを確かめます</b>
+        <div id="gm"></div>
+        <div class="actions" style="margin-top:4px"><button id="det" type="button">サーバーを自動で探す</button><span class="muted" id="detmsg" style="align-self:center"></span></div>
+        <div class="row">
+          <div><label>受信サーバー</label><input type="text" id="host" placeholder="例:imap.example.com"></div>
+          <div class="narrow"><label>ポート</label><input type="number" id="port" value="993"></div>
+          <div><label>暗号化</label><select id="sec">
+            <option value="ssl">SSL/TLS(おすすめ。IMAP は 993、POP は 995)</option>
+            <option value="starttls">STARTTLS(IMAP は 143、POP は 110)</option>
+            <option value="none" ${INFO.allow_plain ? "" : "disabled"}>暗号化なし(おすすめしません)</option></select></div>
+        </div>
+        <details><summary>ログイン名がメールアドレスと違う場合・証明書の確認</summary>
+          <label>ログイン名(プロバイダーによっては「ユーザー ID」「アカウント名」など。空ならメールアドレス)</label>
+          <input type="text" id="uname" placeholder="${esc(email)}">
+          <label class="switch"><input type="checkbox" id="verify" checked>サーバーの証明書を確認する(ふつうはオン。自分で建てたサーバーで、正式な証明書が無いときだけオフ)</label>
+        </details>
+        <p class="tip">受信サーバーの名前は、メールソフトの「アカウント設定」や、プロバイダー・レンタルサーバーの「メールの設定方法」のページに書いてあります。自動で見つからないときは、そこからそのまま写してください。</p>
+      </li>
+      <li><b>今ある受信箱のメールをどうするか決めます</b>
+        <label class="switch"><input type="checkbox" id="scan">登録したときに受信箱にあるメールも調べる</label>
+        <p class="muted" style="margin:0;font-size:13px">オフ(おすすめ)にすると、登録したあとに届いたメールだけを見回ります。オンにすると、今ある受信箱のメール(最大 200 通ずつ)も調べて、ルールに当てはまれば動作します。</p>
+      </li>
+    </ol>
+    <div class="actions"><button class="primary" id="reg">接続を確かめて登録する</button><button id="back" type="button">戻る</button></div>
+  </div>`;
+  const setDefaults = () => {
+    const p = $("input[name=proto]:checked").value;
+    const sec = $("#sec").value;
+    $("#port").value = p === "imap" ? (sec === "ssl" ? 993 : 143) : (sec === "ssl" ? 995 : 110);
+    $("#gm").innerHTML = REG.gmail ? gmailTip(p) : "";
+    if (REG.gmail) { $("#host").value = p === "imap" ? "imap.gmail.com" : "pop.gmail.com"; $("#sec").value = "ssl"; $("#port").value = p === "imap" ? 993 : 995; }
+  };
+  $$("input[name=proto]").forEach((r) => (r.onchange = () => { $("#host").value = ""; $("#detmsg").textContent = ""; setDefaults(); if (!REG.gmail) detect(); }));
+  $("#sec").onchange = setDefaults;
+  $("#back").onclick = () => loginView(email);
+  const detect = async () => {
+    const p = $("input[name=proto]:checked").value;
+    $("#det").disabled = true; $("#detmsg").textContent = "探しています(最大 1 分ほど)…";
+    try {
+      const d = await api("/api/detect", { email, protocol: p });
+      if (d.found) {
+        $("#host").value = d.host; $("#port").value = d.port; $("#sec").value = d.security;
+        $("#detmsg").textContent = "見つかりました。合っているか確かめてください。";
+      } else $("#detmsg").textContent = "見つかりませんでした。受信サーバーの名前を入れてください。";
+    } catch (e) { $("#detmsg").textContent = e.message; }
+    finally { $("#det").disabled = false; }
+  };
+  $("#det").onclick = detect;
+  setDefaults();
+  if (!REG.gmail) detect();
+  $("#reg").onclick = async () => {
+    const body = {
+      email, password, protocol: $("input[name=proto]:checked").value, host: $("#host").value.trim(), port: +$("#port").value,
+      security: $("#sec").value, username: $("#uname").value.trim(), verify_cert: $("#verify").checked, scan_existing: $("#scan").checked,
+    };
+    if (!body.host) return toast("受信サーバーの名前を入れてください", true);
+    $("#reg").disabled = true; $("#reg").textContent = "確かめています…";
+    try {
+      await api("/api/register", body);
+      toast("登録しました。見回りを始めます");
+      TAB = "status";
+      await loadMe();
+    } catch (e) {
+      toast(e.message, true);
+      if (e.data && e.data.gmail) $("#gm").innerHTML = gmailTip(body.protocol);
+      const b = $("#reg"); if (b) { b.disabled = false; b.textContent = "接続を確かめて登録する"; }
+    }
+  };
+}
+
+// ================= メイン =================
+const TABS = [["status", "状況"], ["spam", "迷惑メールの判定"], ["rules", "自分のルール"], ["lists", "許可・拒否リスト"], ["history", "履歴"], ["account", "アカウント設定"]];
+
+function render() {
+  $("#app").innerHTML = `<div class="tabs">${TABS.map(([k, n]) => `<button data-t="${k}" class="${TAB === k ? "on" : ""}">${n}</button>`).join("")}</div><div id="pane"></div>`;
+  $$(".tabs button").forEach((b) => (b.onclick = () => { TAB = b.dataset.t; render(); }));
+  ({ status: paneStatus, spam: paneSpam, rules: paneRules, lists: paneLists, history: paneHistory, account: paneAccount })[TAB]();
+}
+
+async function savePrefs(patch, msg = "保存しました") {
+  try {
+    const r = await api("/api/prefs", patch);
+    ME.account = r.account;
+    toast(msg);
+    return true;
+  } catch (e) { toast(e.message, true); return false; }
+}
+
+function orderTip() {
+  return `<div class="tip"><b>メールが届いたときの調べる順番</b>:① 許可リスト → ② 拒否リスト → ③ 自分のルール(上から順に) → ④ 迷惑メールの判定(点数)。<b>最初に当てはまったものの動作だけ</b>を行い、そこで終わります。</div>`;
+}
+
+// ---- 状況 ----
+function paneStatus() {
+  const a = ME.account;
+  const err = a.paused === "auth" ? `<div class="tip ng"><b>見回りが止まっています</b>:${esc(a.last_error)}<br>メールのパスワードを変えた場合は、いったんログアウトして、新しいパスワードでログインし直してください。</div>`
+    : a.last_error ? `<div class="tip warn"><b>前回の見回りでエラー</b>(${ago(a.last_check)}):${esc(a.last_error)}<br><span class="muted">つながらないなどの一時的なエラーなら、次の見回りで自動的にやり直します。続くときは、少しずつ間隔をあけて試します。</span></div>` : "";
+  $("#pane").innerHTML = `
+  <div class="card">
+    <h2>見回りの状況 ${a.enabled ? (a.paused ? '<span class="badge ng">停止中</span>' : '<span class="badge ok">見回り中</span>') : '<span class="badge warn">オフ</span>'}</h2>
+    <p class="lead">${esc(a.email)}(${a.protocol.toUpperCase()}・${esc(a.host)})を ${a.interval_min} 分おきに見回っています。</p>
+    ${err}
+    <div class="stats">
+      <div class="stat"><span>前回の見回り</span><b>${ago(a.last_check)}</b></div>
+      <div class="stat"><span>次の見回り</span><b>${a.enabled && !a.paused ? (a.running ? "見回り中" : a.next_check <= Date.now() / 1000 ? "まもなく" : ago(a.next_check)) : "—"}</b></div>
+      <div class="stat"><span>これまでに調べたメール</span><b>${a.stat_checked.toLocaleString()} 通</b></div>
+      <div class="stat"><span>動作したメール(印・移動・削除)</span><b>${a.stat_acted.toLocaleString()} 通</b></div>
+    </div>
+    <label class="switch"><input type="checkbox" id="en" ${a.enabled ? "checked" : ""}>見回りをする(オフにすると、このアカウントの見回りだけ止めます。設定は残ります)</label>
+    <div class="actions"><button id="now" ${a.enabled && !a.paused ? "" : "disabled"}>今すぐ見回る</button><button id="reload">表示を更新</button></div>
+  </div>
+  <div class="card">
+    <h2>しくみ</h2>
+    <p class="lead">このサーバーは、あなたのメールボックスに${a.protocol === "imap" ? " IMAP " : " POP "}でログインして、新しく届いたメールを 1 通ずつ調べます。</p>
+    ${orderTip()}
+    ${a.protocol === "imap" ? `<div class="tip">IMAP では、調べたメールを<b>既読にしません</b>。迷惑メールと判断したら、選んだ動作(印・件名・迷惑メールフォルダ・ゴミ箱・削除)を行います。</div>`
+    : `<div class="tip warn"><b>POP の注意</b>:POP では、メールソフトがこのサーバーより先にメールを受信すると、迷惑メールも受け取ってしまいます。<b>メールソフトの自動受信の間隔を、見回りの間隔(${a.interval_min} 分)より長く</b>(5〜10 分など)しておくと、ほとんど防げます。また、見回り中はメールソフトの受信が一瞬「使用中」になることがあります(次の受信で取れます)。</div>`}
+    <div class="tip">迷惑メールの判定には、オープンソースの迷惑メールフィルター <b>rspamd</b> を使います。送信元の評判(ブラックリスト)、なりすましの確認(SPF・DKIM・DMARC)、よく出回っている迷惑メールとの照合、あなたが教えた内容の学習などを組み合わせて<b>点数</b>を付けます。点数が高いほど迷惑メールらしいという意味です。</div>
+  </div>`;
+  $("#en").onchange = async (e) => { if (await savePrefs({ enabled: e.target.checked }, e.target.checked ? "見回りを再開しました" : "見回りを止めました")) paneStatus(); };
+  $("#now").onclick = async () => { try { await api("/api/patrol-now", {}); toast("見回りを始めます。少ししてから「表示を更新」を押してください"); } catch (e) { toast(e.message, true); } };
+  $("#reload").onclick = loadMe;
+}
+
+// ---- 迷惑メールの判定 ----
+function paneSpam() {
+  const p = ME.account.prefs, pop = proto() === "pop";
+  $("#pane").innerHTML = `
+  <div class="card">
+    <h2>迷惑メールの判定(点数)</h2>
+    <p class="lead">届いたメールに迷惑メールらしさの点数を付け、決めた点数以上なら動作します。ルールやリストに当てはまらなかったメールに使います。</p>
+    <label class="switch"><input type="checkbox" id="spen" ${p.spam_enabled ? "checked" : ""}>点数で迷惑メールを判定する</label>
+    <h3>厳しさ</h3>
+    <div class="choice">
+      ${Object.entries(INFO.levels).map(([k, v]) => `<label><input type="radio" name="lv" value="${k}" ${p.spam_level === k ? "checked" : ""}>${esc(v.label)}${v.score != null ? `(${v.score} 点以上)` : ""}
+        <small>${{ low: "はっきり迷惑メールと分かるものだけ。ふつうのメールが巻き込まれることはまずありません。", std: "おすすめ。多くの迷惑メールを拾い、ふつうのメールはほとんど巻き込みません。", high: "グレーなもの(広告メールなど)も拾います。必要なメールが巻き込まれることがあるので、最初は「記録だけ」で様子を見てください。", custom: "点数を自分で決めます(低いほど厳しい)。" }[k]}</small></label>`).join("")}
+    </div>
+    <div id="custom" class="${p.spam_level === "custom" ? "" : "hidden"}"><label>この点数以上を迷惑メールとする</label><input type="number" step="0.5" id="score" value="${p.spam_score}" style="max-width:160px"></div>
+    <h3>迷惑メールと判定したときの動作</h3>
+    <select id="act">${actOptions(p.spam_action, { exclude: ["allow"] })}</select>
+    ${actionHelp(pop)}
+    <div class="actions"><button class="primary" id="save">保存</button></div>
+  </div>`;
+  $$("input[name=lv]").forEach((r) => (r.onchange = () => $("#custom").classList.toggle("hidden", r.value !== "custom" || !r.checked)));
+  $("#save").onclick = async () => {
+    await savePrefs({ spam_enabled: $("#spen").checked, spam_level: $("input[name=lv]:checked").value, spam_score: +$("#score").value, spam_action: $("#act").value });
+  };
+}
+
+function actionHelp(pop) {
+  const gm = ME.account.provider === "gmail";
+  const li = (k, t) => {
+    const v = INFO.actions[k], ok = pop ? v.pop : v.imap;
+    return `<li class="${ok ? "" : "imaponly"}"><b>${esc(v.label)}</b>${ok ? "" : '<span class="lockmsg">IMAP 専用</span>'}:${t}</li>`;
+  };
+  return `<div class="tip"><b>動作の意味</b><ul>
+    ${li("log", "何もせず、履歴に記録だけ残します。設定を始めたばかりのときに、どんなメールが当てはまるか確かめるのに使います。")}
+    ${li("flag", gm ? "Gmail では「[spam]」というラベルを付けます(受信トレイには残ります)。" : "メールに迷惑メールの印(Junk)を付けます。Thunderbird など印に対応したメールソフトでは迷惑メールとして表示されます。印に対応していないサーバーでは「スター(フラグ)」を付けます。受信箱には残ります。")}
+    ${li("tag", "件名の先頭に「[spam] 」を付けます。どのメールソフトでも見て分かり、件名で振り分けもできます。(しくみ上、元のメールを書き換えた新しいメールに置き換えます)")}
+    ${li("junk", gm ? "Gmail の「迷惑メール」へ移します(30 日後に Gmail が自動で消します)。" : "迷惑メールフォルダへ移します。フォルダが無ければ「Junk」を作ります。")}
+    ${li("trash", "ゴミ箱へ移します。サーバーやメールソフトの設定に従って、いずれ消えます。")}
+    ${li("delete", pop ? "サーバーからすぐに削除します。<b>元に戻せません</b>。" : gm ? "Gmail ではゴミ箱へ移します(Gmail が 30 日後に消します)。" : "サーバーからすぐに削除します。<b>元に戻せません</b>。")}
+  </ul>${pop ? '<span class="muted">POP では、サーバー上のメールに印を付けたり移したりできないため、「記録だけ」と「すぐに削除する」だけが使えます。</span>' : ""}</div>`;
+}
+
+// ---- 自分のルール ----
+function ruleDesc(r) {
+  const parts = (r.conds || []).map((c) => {
+    const ops = ["score", "size_kb"].includes(c.field) ? NUM_OPS : TEXT_OPS;
+    return `${FIELD_NAMES[c.field] || c.field} が「${c.value}」${ops[c.op] || c.op}`;
+  });
+  return `${parts.join(r.match === "any" ? " または " : " かつ ")} → ${actLabel(r.action)}`;
+}
+
+function paneRules() {
+  $("#pane").innerHTML = `
+  <div class="card">
+    <h2>自分のルール</h2>
+    <p class="lead">差出人・件名・本文などの条件で、決まったメールに決まった動作をさせます。たとえば「件名に『当選』を含む → 迷惑メールフォルダへ移す」「差出人のドメインが example.co.jp → 通す」など。</p>
+    ${orderTip()}
+    <div id="rlist"></div>
+    <div class="actions"><button class="primary" id="add">ルールを追加</button></div>
+  </div>`;
+  const list = $("#rlist");
+  if (!RULES.length) list.innerHTML = `<p class="muted">まだルールはありません。ルールが無くても、迷惑メールの判定(点数)と許可・拒否リストは働きます。</p>`;
+  RULES.forEach((r, i) => {
+    const bad = !(proto() === "imap" ? INFO.actions[r.action]?.imap : INFO.actions[r.action]?.pop);
+    const d = document.createElement("div");
+    d.className = "rule" + (r.enabled ? "" : " off");
+    d.innerHTML = `<div class="body"><div class="name">${i + 1}. ${esc(r.name)} ${r.enabled ? "" : '<span class="badge">オフ</span>'}${bad ? '<span class="badge warn">この受信方式では使えない動作</span>' : ""}</div><div class="desc">${esc(ruleDesc(r))}</div></div>
+      <div class="ops"><button class="small" data-o="up" ${i ? "" : "disabled"} title="上へ">▲</button><button class="small" data-o="down" ${i < RULES.length - 1 ? "" : "disabled"} title="下へ">▼</button>
+      <button class="small" data-o="edit">変更</button><button class="small danger" data-o="del">削除</button></div>`;
+    d.querySelector("[data-o=edit]").onclick = () => ruleEditor(r);
+    d.querySelector("[data-o=del]").onclick = async () => {
+      if (!confirm(`ルール「${r.name}」を削除しますか?`)) return;
+      try { RULES = (await api("/api/rules/delete", { id: r.id })).rules; toast("削除しました"); paneRules(); } catch (e) { toast(e.message, true); }
+    };
+    const move = async (dir) => {
+      const ids = RULES.map((x) => x.id); const j = i + dir;
+      [ids[i], ids[j]] = [ids[j], ids[i]];
+      try { RULES = (await api("/api/rules/order", { ids })).rules; paneRules(); } catch (e) { toast(e.message, true); }
+    };
+    d.querySelector("[data-o=up]").onclick = () => move(-1);
+    d.querySelector("[data-o=down]").onclick = () => move(1);
+    list.appendChild(d);
+  });
+  $("#add").onclick = () => ruleEditor({ name: "", enabled: true, match: "all", conds: [{ field: "subject", op: "contains", value: "" }], action: proto() === "imap" ? "junk" : "delete" });
+}
+
+function ruleEditor(rule) {
+  let dlg = $("#ruledlg");
+  if (!dlg) { dlg = document.createElement("dialog"); dlg.id = "ruledlg"; document.body.appendChild(dlg); }
+  const conds = JSON.parse(JSON.stringify(rule.conds || []));
+  dlg.innerHTML = `
+    <h2>${rule.id ? "ルールを変更" : "ルールを追加"}</h2>
+    <label>ルールの名前(自分で分かる名前)</label><input type="text" id="rn" value="${esc(rule.name)}" placeholder="例:当選メールを迷惑メールフォルダへ">
+    <label class="switch"><input type="checkbox" id="ren" ${rule.enabled !== false ? "checked" : ""}>このルールを使う</label>
+    <h3>条件</h3>
+    <div class="choice" style="grid-template-columns:1fr 1fr">
+      <label><input type="radio" name="rm" value="all" ${rule.match !== "any" ? "checked" : ""}>すべての条件に当てはまる<small>(かつ)</small></label>
+      <label><input type="radio" name="rm" value="any" ${rule.match === "any" ? "checked" : ""}>どれか 1 つに当てはまる<small>(または)</small></label>
+    </div>
+    <div id="conds"></div>
+    <button class="small" id="addc" type="button">+ 条件を足す</button>
+    <div class="tip" style="margin-top:12px">大文字・小文字は区別しません。「本文」は、メールの文章の最初の部分(約 2 万文字)を調べます。「迷惑メールの点数」は、点数による判定と組み合わせたいときに使います(例:点数 3 以上 かつ 差出人の名前に「銀行」を含む)。<br>
+    <b>正規表現</b>は上級者向けです(例:<span class="mono">当選|おめでとう</span>)。</div>
+    <h3>当てはまったときの動作</h3>
+    <select id="ract">${actOptions(rule.action)}</select>
+    <p class="muted" style="font-size:13px">「通す」を選ぶと、そのメールには何もせず、これより下のルールと迷惑メールの判定も使いません(大事な相手を守るときに使います)。</p>
+    <div class="actions"><button class="primary" id="rsave">保存</button><button id="rcancel" type="button">やめる</button></div>`;
+  const draw = () => {
+    const box = $("#conds", dlg);
+    box.innerHTML = "";
+    conds.forEach((c, i) => {
+      const numeric = ["score", "size_kb"].includes(c.field);
+      const ops = numeric ? NUM_OPS : TEXT_OPS;
+      if (!ops[c.op]) c.op = Object.keys(ops)[0];
+      const row = document.createElement("div");
+      row.className = "cond";
+      row.innerHTML = `<select data-k="field">${Object.entries(FIELD_NAMES).map(([k, n]) => `<option value="${k}" ${k === c.field ? "selected" : ""}>${n}</option>`).join("")}</select>
+        <select data-k="op">${Object.entries(ops).map(([k, n]) => `<option value="${k}" ${k === c.op ? "selected" : ""}>${n.replace(/^を|^と|^で|^に/, "")}</option>`).join("")}</select>
+        <input type="${numeric ? "number" : "text"}" data-k="value" value="${esc(c.value)}" placeholder="${numeric ? "数字" : "例:example.com"}" ${numeric ? 'step="0.5"' : ""}>
+        <button class="small danger" type="button" ${conds.length > 1 ? "" : "disabled"}>✕</button>`;
+      row.querySelector("[data-k=field]").onchange = (e) => { c.field = e.target.value; draw(); };
+      row.querySelector("[data-k=op]").onchange = (e) => (c.op = e.target.value);
+      row.querySelector("[data-k=value]").oninput = (e) => (c.value = e.target.value);
+      row.querySelector("button").onclick = () => { conds.splice(i, 1); draw(); };
+      box.appendChild(row);
+    });
+  };
+  draw();
+  $("#addc", dlg).onclick = () => { if (conds.length < 10) { conds.push({ field: "subject", op: "contains", value: "" }); draw(); } };
+  $("#rcancel", dlg).onclick = () => dlg.close();
+  $("#rsave", dlg).onclick = async () => {
+    const body = { id: rule.id, name: $("#rn", dlg).value, enabled: $("#ren", dlg).checked, match: $("input[name=rm]:checked", dlg).value, conds, action: $("#ract", dlg).value };
+    try { RULES = (await api("/api/rules/save", { rule: body })).rules; dlg.close(); toast("ルールを保存しました"); paneRules(); } catch (e) { toast(e.message, true); }
+  };
+  dlg.showModal();
+}
+
+// ---- 許可・拒否リスト ----
+function paneLists() {
+  const p = ME.account.prefs;
+  $("#pane").innerHTML = `
+  <div class="card">
+    <h2>許可リスト・拒否リスト</h2>
+    <p class="lead">差出人で、必ず通す相手と必ず止める相手を決めます。1 行に 1 つずつ書きます。</p>
+    <div class="tip"><b>書き方</b><ul>
+      <li><span class="mono">taro@example.com</span> … そのアドレスだけ</li>
+      <li><span class="mono">example.com</span>(または <span class="mono">@example.com</span>)… そのドメインと、その下のドメイン(<span class="mono">mail.example.com</span> など)すべて</li>
+      <li><span class="mono">#</span> で始まる行はメモとして無視します</li></ul>
+      「差出人」は、メールの From に書かれたアドレスです。迷惑メールは From を偽ることがあるので、拒否リストより「迷惑メールの判定」や「ルール」のほうが効くこともあります。</div>
+    <div class="row">
+      <div><label>許可リスト(必ず通す。迷惑メールの判定もしない)</label><textarea id="al" placeholder="例:&#10;family@example.com&#10;my-company.co.jp">${esc((p.allow_list || []).join("\n"))}</textarea></div>
+      <div><label>拒否リスト(必ず止める)</label><textarea id="bl" placeholder="例:&#10;spam-sender.example&#10;ad@example.net">${esc((p.block_list || []).join("\n"))}</textarea></div>
+    </div>
+    <label>拒否リストに当たったときの動作</label>
+    <select id="bact">${actOptions(p.block_action, { exclude: ["allow"] })}</select>
+    <div class="actions"><button class="primary" id="save">保存</button></div>
+    <p class="muted" style="font-size:13px">履歴の画面から、差出人をワンタッチでリストに入れることもできます。</p>
+  </div>`;
+  $("#save").onclick = async () => {
+    if (await savePrefs({ allow_list: $("#al").value, block_list: $("#bl").value, block_action: $("#bact").value })) paneLists();
+  };
+}
+
+// ---- 履歴 ----
+async function paneHistory() {
+  const pop = proto() === "pop";
+  $("#pane").innerHTML = `
+  <div class="card">
+    <h2>履歴</h2>
+    <p class="lead">見回りで調べたメールと、行った動作です(新しい順。古いものから自動で消えます)。メールの本文は保存していません。</p>
+    <div class="tip"><b>ボタンの意味</b><ul>
+      <li><b>迷惑メールではない</b>:学習させて、次から迷惑メールと判定しにくくします。${pop ? "POP では、サーバーに残っているメールだけ学習できます(削除したものは戻せません)。" : "あわせて、行った動作を元に戻します(受信箱へ戻す・印を外す・件名を戻す)。"}</li>
+      <li><b>迷惑メールとして学習</b>:見逃した迷惑メールを学習させ、「迷惑メールの判定」で選んだ動作も行います。</li>
+      <li><b>許可へ / 拒否へ</b>:差出人のアドレスを許可リスト・拒否リストに入れます。</li></ul>
+      学習は、あなたのアカウント専用です(ほかの人の判定には影響しません)。何通か教えると効き始めます。</div>
+    <label class="switch"><input type="checkbox" id="all" ${HIST_ALL ? "checked" : ""}>何もしなかったメールも表示する</label>
+    <div id="hist"><p class="muted">読み込み中…</p></div>
+  </div>`;
+  $("#all").onchange = (e) => { HIST_ALL = e.target.checked; paneHistory(); };
+  let r;
+  try { r = await api("/api/history" + (HIST_ALL ? "?all=1" : "")); } catch (e) { $("#hist").innerHTML = `<p class="tip ng">${esc(e.message)}</p>`; return; }
+  if (!r.items.length) { $("#hist").innerHTML = `<p class="muted">${HIST_ALL ? "まだ履歴はありません。" : "まだ動作したメールはありません。「何もしなかったメールも表示する」をオンにすると、調べたメールがすべて出ます。"}</p>`; return; }
+  const kindBadge = (h) => h.kind === "acted" ? `<span class="badge ${h.ok ? "ng" : "warn"}">${esc(actLabel(h.action))}${h.ok ? "" : "(失敗)"}</span>`
+    : h.kind === "allowed" ? '<span class="badge ok">通した</span>' : h.kind === "logged" ? '<span class="badge warn">記録だけ</span>'
+    : h.kind === "restored" ? '<span class="badge ok">元に戻した</span>' : '<span class="badge">何もしない</span>';
+  $("#hist").innerHTML = `<table class="hist"><tr><th style="width:90px">日時</th><th>差出人・件名</th><th style="width:70px">点数</th></tr>
+  ${r.items.map((h) => {
+    const canNot = (h.kind === "acted" || h.kind === "logged") && !(pop && h.deleted);
+    const canSpam = ["normal", "allowed", "logged", "restored"].includes(h.kind) && !(pop && h.deleted);
+    return `<tr data-id="${h.id}"><td>${fmtTime(h.ts)}</td>
+    <td><div class="subj">${esc(h.subject || "(件名なし)")} ${kindBadge(h)}</div>
+      <div class="sub">${esc(h.from_name ? `${h.from_name} <${h.from}>` : h.from)}${h.reason ? ` ・ ${esc(h.reason)}` : ""}${h.partial ? " ・ 大きいメールのため先頭だけ調べました" : ""}</div>
+      ${h.err ? `<div class="sub" style="color:var(--ng)">${esc(h.err)}</div>` : ""}
+      ${h.symbols && h.symbols.length ? `<details><summary style="font-size:12px">点数の内訳</summary><div class="sub">${h.symbols.map(([s, v]) => `${esc(SYM[s] || s)}(${v > 0 ? "+" : ""}${v})`).join("<br>")}</div></details>` : ""}
+      <div class="btns">
+        ${canNot ? '<button class="small" data-o="not_spam">迷惑メールではない</button>' : ""}
+        ${canSpam ? '<button class="small" data-o="spam">迷惑メールとして学習</button>' : ""}
+        ${h.from ? '<button class="small" data-l="allow">許可へ</button><button class="small" data-l="block">拒否へ</button>' : ""}
+      </div></td>
+    <td>${h.score == null ? "—" : h.score}</td></tr>`;
+  }).join("")}</table>`;
+  $$("#hist tr[data-id]").forEach((tr) => {
+    const id = +tr.dataset.id;
+    $$("button[data-o]", tr).forEach((b) => (b.onclick = async () => {
+      b.disabled = true;
+      try { const x = await api("/api/history/op", { id, op: b.dataset.o }); toast(x.message); paneHistory(); } catch (e) { toast(e.message, true); b.disabled = false; }
+    }));
+    $$("button[data-l]", tr).forEach((b) => (b.onclick = async () => {
+      try { const x = await api("/api/history/list", { id, list: b.dataset.l }); ME.account = x.account; toast(`「${x.value}」を${b.dataset.l === "allow" ? "許可" : "拒否"}リストに入れました`); } catch (e) { toast(e.message, true); }
+    }));
+  });
+}
+
+// ---- アカウント設定 ----
+function paneAccount() {
+  const a = ME.account, p = a.prefs, pop = a.protocol === "pop";
+  const ivs = [1, 2, 3, 5, 10, 15, 30, 60].filter((v) => v >= a.min_interval);
+  $("#pane").innerHTML = `
+  <div class="card">
+    <h2>見回りの設定</h2>
+    <label>見回りの間隔</label>
+    <select id="iv" style="max-width:240px">${ivs.map((v) => `<option value="${v}" ${v === a.interval_min ? "selected" : ""}>${v} 分おき</option>`).join("")}</select>
+    <p class="muted" style="font-size:13px">短いほど早く片付きますが、メールサーバーへのログインが増えます。${pop ? "POP では、メールソフトの自動受信の間隔より短くしてください。" : ""}</p>
+    <label class="switch"><input type="checkbox" id="ln" ${p.log_normal ? "checked" : ""}>何もしなかったメールも履歴に残す(「迷惑メールとして学習」に使えます)</label>
+    <div class="${pop ? "imaponly" : ""}">
+      <h3>フォルダ <span class="lockmsg">IMAP 専用</span></h3>
+      <div class="row">
+        <div><label>迷惑メールフォルダ</label><select id="jf"><option value="">自動で探す(無ければ作る)</option>${p.junk_folder ? `<option value="${esc(p.junk_folder)}" selected>${esc(p.junk_folder)}</option>` : ""}</select></div>
+        <div><label>ゴミ箱</label><select id="tf"><option value="">自動で探す(無ければ作る)</option>${p.trash_folder ? `<option value="${esc(p.trash_folder)}" selected>${esc(p.trash_folder)}</option>` : ""}</select></div>
+      </div>
+      <div class="actions"><button class="small" id="lf" type="button" ${pop ? "disabled" : ""}>サーバーのフォルダを読み込む</button></div>
+      <label class="switch"><input type="checkbox" id="lj" ${p.learn_junk ? "checked" : ""} ${pop ? "disabled" : ""}>自分で迷惑メールフォルダに入れたメールを学習する</label>
+      <p class="muted" style="font-size:13px;margin-top:0">メールソフトで迷惑メールを迷惑メールフォルダへ移すと、見回りのときに学習します(見回りが自分で移したメールは学習しません)。はじめてオンにしたときは、フォルダの最近の 50 通を学習します。</p>
+    </div>
+    <div class="actions"><button class="primary" id="save">保存</button></div>
+  </div>
+  <div class="card">
+    <h2>メールサーバー・パスワード</h2>
+    <p class="lead">受信方式:<b>${a.protocol.toUpperCase()}</b>(変えるときは、下の「登録を削除」をしてから登録し直します)${a.provider === "gmail" ? "・Gmail" : ""}</p>
+    <div class="row">
+      <div><label>受信サーバー</label><input type="text" id="host" value="${esc(a.host)}"></div>
+      <div class="narrow"><label>ポート</label><input type="number" id="port" value="${a.port}"></div>
+      <div><label>暗号化</label><select id="sec"><option value="ssl" ${a.security === "ssl" ? "selected" : ""}>SSL/TLS</option><option value="starttls" ${a.security === "starttls" ? "selected" : ""}>STARTTLS</option><option value="none" ${a.security === "none" ? "selected" : ""} ${INFO.allow_plain ? "" : "disabled"}>暗号化なし</option></select></div>
+    </div>
+    <label>ログイン名</label><input type="text" id="uname" value="${esc(a.username)}">
+    <label>新しいパスワード(変えるときだけ。空なら今のまま)</label><input type="password" id="npw" autocomplete="new-password">
+    <label class="switch"><input type="checkbox" id="vc" ${a.verify_cert ? "checked" : ""}>サーバーの証明書を確認する</label>
+    <div class="actions"><button id="srv">接続を確かめて保存</button></div>
+    <p class="muted" style="font-size:13px">メールのパスワードを変えたときは、ここで新しいパスワードを保存するか、ログアウトして新しいパスワードでログインし直してください。</p>
+  </div>
+  <div class="card">
+    <h2>登録を削除</h2>
+    <p class="lead">このサーバーから、あなたのアカウント・ルール・履歴・保存したパスワードをすべて消します。メールサーバー上のメールは消えません(学習した内容は、判定エンジンの中に残ります)。</p>
+    <label>確認のため、メールアドレスを入れてください</label><input type="text" id="delc" placeholder="${esc(a.email)}">
+    <div class="actions"><button class="danger" id="del">登録を削除する</button></div>
+  </div>`;
+  $("#save").onclick = () => savePrefs({ interval_min: +$("#iv").value, log_normal: $("#ln").checked, junk_folder: $("#jf").value, trash_folder: $("#tf").value, learn_junk: $("#lj").checked });
+  $("#lf").onclick = async () => {
+    $("#lf").disabled = true; $("#lf").textContent = "読み込み中…";
+    try {
+      const f = await api("/api/folders");
+      const opts = (cur) => `<option value="">自動で探す(無ければ作る)</option>` + f.folders.map((x) => `<option value="${esc(x.raw)}" ${x.raw === cur ? "selected" : ""}>${esc(x.name)}${x.special === "junk" ? "(迷惑メール用)" : x.special === "trash" ? "(ゴミ箱用)" : ""}</option>`).join("");
+      $("#jf").innerHTML = opts(p.junk_folder); $("#tf").innerHTML = opts(p.trash_folder);
+      toast(`フォルダを ${f.folders.length} 個読み込みました`);
+    } catch (e) { toast(e.message, true); }
+    finally { $("#lf").disabled = false; $("#lf").textContent = "サーバーのフォルダを読み込む"; }
+  };
+  $("#srv").onclick = async () => {
+    $("#srv").disabled = true;
+    try {
+      const r = await api("/api/server", { host: $("#host").value.trim(), port: +$("#port").value, security: $("#sec").value, username: $("#uname").value.trim(), password: $("#npw").value, verify_cert: $("#vc").checked });
+      ME.account = r.account; toast("つながりました。保存しました"); paneAccount();
+    } catch (e) { toast(e.message, true); $("#srv").disabled = false; }
+  };
+  $("#del").onclick = async () => {
+    if (!confirm("本当に削除しますか?元に戻せません。")) return;
+    try { await api("/api/delete-account", { confirm: $("#delc").value }); toast("削除しました"); setTimeout(() => location.reload(), 800); } catch (e) { toast(e.message, true); }
+  };
+}
+
+boot();
