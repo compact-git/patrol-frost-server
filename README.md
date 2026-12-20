@@ -1,4 +1,4 @@
-# Patrol Frost Server v1.1.0
+# Patrol Frost Server v1.2.0
 
 メールボックスを数分おきに**見回って**、迷惑メールを片付ける常設サーバー用の部品です。
 利用者それぞれが、自分のメールアドレスとパスワードで画面に入り、自分のメールの見回りを設定します。
@@ -40,12 +40,22 @@ Debian / Raspberry Pi OS 12(bookworm)以降、または Ubuntu 22.04 以降で:
 curl -fsSL https://raw.githubusercontent.com/compact-git/patrol-frost-server/main/install.sh | sudo bash
 ```
 
-- 入るのは `VERSION` の版のタグ(`v1.1.0`)です。タグがまだ無いときは main の最新を入れます
+- 入るのは `VERSION` の版のタグ(`v1.2.0`)です。タグがまだ無いときは main の最新を入れます
 - 機種は自動で判定します(下の「対応する機種とメモリ」)
 - Docker が無ければ入れます。置き場所は `/opt/patrol-frost-server`、データは `/opt/patrol-frost-server/data` です
 - ポートを変えるときは `... | sudo bash -s -- --port 8586`
 - もう一度実行すると更新になります(データと `.env` は残ります)
-- 取り外し:`cd /opt/patrol-frost-server && sudo docker compose down` のあと、フォルダを消します(データも消えます)
+- 取り外し:`... | sudo bash -s -- --uninstall`(コンテナと更新係を外し、データフォルダは残します。データも消すときは、表示されるコマンドで消します)
+
+### 管理者画面からの更新
+
+導入スクリプトは、Pi 側に小さな**更新係**(systemd の `patrol-frost-updater.path` / `.service`、本体は `/usr/local/lib/patrol-frost-server/updater.sh`)も入れます。
+
+- 管理者画面の「更新」タブに、今の版と、GitHub のタグで公開されている最新の版が出ます。「更新する」を押すと、更新係が公式リポジトリの導入スクリプトで新しい版に入れ替えます
+- 画面(コンテナ)ができるのは、データフォルダの `update/request` に版の名前を書くことだけです。コンテナに Docker や Pi を操作する権限は渡していません。更新係は、`vX.Y.Z` か `latest` 以外の内容を受け付けません
+- 更新中の数分間は、画面と見回りが止まります。結果と記録は `data/app/update/` に残り、画面の「これまでの更新」に出ます
+- v1.1.0 以前から更新するときだけ、いつものコマンドで 1 回更新してください(そこで更新係が入ります)
+- 使わないときは `--no-updater` を付けて入れます。systemd の無い環境では自動で使わない設定になります
 
 入れたら、まず管理者画面(`/admin`)で管理パスワードを決め、利用者に個人用画面(`/`)のアドレスを伝えます。
 
@@ -76,6 +86,7 @@ curl -fsSL https://raw.githubusercontent.com/compact-git/patrol-frost-server/mai
 | `PFS_PORT` | `8585` | 画面のポート |
 | `PFS_ADMIN_PASSWORD` | Multi Frost Server が決めた値 | 管理パスワードを決め打ちにする(画面からは変えられなくなる) |
 | `PFS_TRUST_PROXY` | `1`(Cloudflare Tunnel の後ろに置くとき) | ログイン失敗の回数を利用者の IP ごとに数える |
+| `PFS_UPDATER` | `none` | 管理者画面からの更新を出さない(Multi Frost Server 側でまとめて更新する) |
 
 ## 設定(.env)
 
@@ -111,7 +122,7 @@ curl -fsSL https://raw.githubusercontent.com/compact-git/patrol-frost-server/mai
 
 `data/app`(アカウント・ルール・履歴・暗号化の鍵)と `data/filter`(学習データ)です。バックアップは `data` フォルダごと保存してください。`secret.key` を無くすと、保存したパスワードが読めなくなります(利用者がログインし直せば直ります)。
 
-## 実機での確認の状況(v1.1.0)
+## 実機での確認の状況(v1.2.0)
 
 v1.0.0 から正式版です。見回り・判定・画面の動作は、Linux 環境で Dovecot(IMAP / POP)と rspamd 3.8 を使って確かめています。次の項目は実機でまだ確かめていないため、問題が見つかったら更新で直します。
 

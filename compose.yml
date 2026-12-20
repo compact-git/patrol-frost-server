@@ -17,6 +17,7 @@ services:
       PFS_ADMIN_PASSWORD: ${PFS_ADMIN_PASSWORD:-}
       PFS_TRUST_PROXY: ${PFS_TRUST_PROXY:-0}
       PFS_PROFILE: ${PFS_PROFILE:-standard}
+      PFS_UPDATER: ${PFS_UPDATER:-none}
       PFS_MEM_INFO: "${PFS_APP_MEM:-256m}/${PFS_FILTER_MEM:-640m}"
     ports:
       - "${PFS_BIND:-0.0.0.0}:${PFS_PORT:-8585}:8585"

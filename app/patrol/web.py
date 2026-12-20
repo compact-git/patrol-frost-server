@@ -16,6 +16,7 @@ from urllib.parse import parse_qs, urlparse
 
 import engine
 import store
+import updates
 from boxes import test_login
 from mailutil import GMAIL, GMAIL_DOMAINS, detect, domain_of, is_gmail_host, is_microsoft, rspamd_status
 
@@ -533,9 +534,13 @@ class H(BaseHTTPRequestHandler):
                              "stat_acted": a["stat_acted"], "created": a["created"],
                              "rules": (store.q1("SELECT COUNT(*) AS n FROM rules WHERE account_id=?", (a["id"],)) or {}).get("n", 0)})
             import platform
+            lat = updates.cached()
             return {"settings": store.all_settings(), "accounts": accs, "filter": rspamd_status(), "version": VERSION,
+                    "updater": updates.ENABLED, "latest": lat, "newer": bool(lat) and updates.vkey(lat) > updates.vkey(VERSION),
                     "profile": os.environ.get("PFS_PROFILE", "standard"), "mem": os.environ.get("PFS_MEM_INFO", ""),
                     "arch": platform.machine()}
+        if p.startswith("/api/admin/update"):
+            return updates.state(VERSION, force="force=1" in (urlparse(self.path).query or ""))
         raise ApiError(404, "見つかりません")
 
     def admin_post(self, p, b):
@@ -596,6 +601,12 @@ class H(BaseHTTPRequestHandler):
                 drop_sessions("user", aid)
             else:
                 raise ApiError(400, "操作が正しくありません")
+            return {"ok": True}
+        if p == "/api/admin/update":
+            try:
+                updates.request(str(b.get("tag") or "latest"))
+            except ValueError as e:
+                raise ApiError(409, str(e))
             return {"ok": True}
         if p == "/api/admin/password":
             if ENV_ADMIN:

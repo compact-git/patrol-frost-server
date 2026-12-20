@@ -1,0 +1,10 @@
+# Patrol Frost Server — 管理者画面からの「更新の札」を見張る
+[Unit]
+Description=Patrol Frost Server update request watcher
+
+[Path]
+PathExists=__DIR__/data/app/update/request
+Unit=patrol-frost-updater.service
+
+[Install]
+WantedBy=multi-user.target

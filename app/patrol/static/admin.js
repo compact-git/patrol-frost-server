@@ -44,11 +44,13 @@ async function load() {
   render();
 }
 
-const ATABS = [["overview", "状況"], ["users", "登録アカウント"], ["settings", "設定"], ["about", "このソフトについて"]];
+const ATABS = [["overview", "状況"], ["users", "登録アカウント"], ["settings", "設定"], ["update", "更新"], ["about", "このソフトについて"]];
+let UPTIMER = 0;
 function render() {
   $("#app").innerHTML = `<div class="tabs">${ATABS.map(([k, n]) => `<button data-t="${k}" class="${ATAB === k ? "on" : ""}">${n}</button>`).join("")}</div><div id="pane"></div>`;
   $$(".tabs button").forEach((b) => (b.onclick = () => { ATAB = b.dataset.t; render(); }));
-  ({ overview, users, settings, about })[ATAB]();
+  clearTimeout(UPTIMER);
+  ({ overview, users, settings, update, about })[ATAB]();
 }
 
 function overview() {
@@ -64,6 +66,7 @@ function overview() {
       <div class="stat"><span>判定した通数(起動してから)</span><b>${f.ok ? f.scanned.toLocaleString() : "—"}</b></div>
       <div class="stat"><span>学習した通数(起動してから)</span><b>${f.ok ? f.learned.toLocaleString() : "—"}</b></div>
     </div>
+    ${OV.newer ? `<div class="tip"><b>新しい版(${esc(OV.latest)})があります。</b>${OV.updater ? "「更新」タブから更新できます。" : ""}</div>` : ""}
     ${f.ok ? "" : `<div class="tip ng">判定エンジンに問い合わせできません(${esc(f.error || "")})。filter コンテナが起動中か確かめてください。起動直後は 1 分ほどかかります。止まっているあいだも見回りは続き、許可・拒否リストと、点数を使わないルールだけが働きます。</div>`}
     ${OV.profile === "lite" ? `<div class="tip warn"><b>メモリ節約モードで動いています</b>(32bit の OS か、メモリが 1.5GB 未満の機種のため、導入時に自動で選びました)。判定エンジンが使えるメモリが少ないので、登録アカウントは 10 個くらいまで、見回りの間隔は 3 分以上を目安にしてください(「設定」の「見回りの間隔の下限」で決められます)。32bit の OS(armhf)では、迷惑メールの判定が 64bit より遅くなります。</div>` : ""}
     <div class="actions"><button id="rl">表示を更新</button></div>
@@ -132,6 +135,53 @@ function settings() {
   };
   const c = $("#chg");
   if (c) c.onclick = async () => { try { await api("/api/admin/password", { old: $("#op").value, new: $("#np").value }); toast("変更しました"); $("#op").value = $("#np").value = ""; } catch (e) { toast(e.message, true); } };
+}
+
+// ---- 更新 ----
+const vnum = (v) => (String(v).replace(/^v/, "").split(".").map((x) => parseInt(x, 10) || 0)).reduce((a, n) => a * 1000 + n, 0);
+const UPST = { idle: "", requested: "受け付けました。まもなく始まります…", running: "更新しています…", done: "更新しました", failed: "更新に失敗しました" };
+async function update(force = false) {
+  let u;
+  try { u = await api("/api/admin/update" + (force ? "?force=1" : "")); }
+  catch (e) {
+    if (e.status === 401) { toast("起動し直したため、もう一度ログインしてください"); setTimeout(() => location.reload(), 1500); return; }
+    // 更新中はコンテナが起動し直すため、しばらく画面が答えない
+    $("#pane").innerHTML = `<div class="card"><h2>更新</h2><div class="tip warn"><b>起動し直しています…</b>更新の途中で画面がいったん止まります。数分で戻るので、このままお待ちください(自動で確かめ直します)。</div></div>`;
+    UPTIMER = setTimeout(() => ATAB === "update" && update(), 5000);
+    return;
+  }
+  const st = u.status || { state: "idle" }, busy = st.state === "running" || st.state === "requested";
+  const cmd = "curl -fsSL https://raw.githubusercontent.com/compact-git/patrol-frost-server/main/install.sh | sudo bash";
+  $("#pane").innerHTML = `<div class="card">
+    <h2>更新</h2>
+    <div class="stats">
+      <div class="stat"><span>今の版</span><b>v${esc(u.current)}</b></div>
+      <div class="stat"><span>公開されている最新の版</span><b>${u.latest ? esc(u.latest) : "—"}</b>${u.newer ? '<span style="color:var(--ok)">新しい版があります</span>' : u.latest ? (vnum(u.latest) < vnum("v" + u.current) ? "<span>今の版のほうが新しい(この版のタグはまだ公開されていません)</span>" : "<span>最新です</span>") : ""}</div>
+    </div>
+    ${u.latest_error ? `<div class="tip warn">${esc(u.latest_error)}</div>` : ""}
+    ${!u.enabled ? `<div class="tip">このサーバーでは、管理者画面からの更新は使えません。
+      <ul><li><b>Multi Frost Server に組み込んでいる場合</b>:Multi Frost Server の画面から、まとめて更新してください。</li>
+      <li><b>単体で入れている場合</b>:Pi で次のコマンドを 1 回実行してください。更新係が入り、次からはこの画面で更新できるようになります。<div class="mono" style="margin-top:6px;word-break:break-all">${esc(cmd)}</div></li></ul></div>`
+    : `${st.state && st.state !== "idle" ? `<div class="tip ${st.state === "failed" ? "ng" : st.state === "done" ? "" : "warn"}"><b>${UPST[st.state] || esc(st.state)}</b>${st.to ? `(v${esc(st.from || "?")} → ${esc(st.to)})` : ""}${st.message && st.state === "failed" ? `:${esc(st.message)}` : ""}${st.finished ? `<span class="muted"> ・ ${fmtTime(st.finished)}</span>` : ""}</div>` : ""}
+      <div class="actions">
+        <button class="primary" id="upgo" ${busy || !u.newer ? "disabled" : ""}>${u.newer ? `${esc(u.latest)} に更新する` : "最新の版です"}</button>
+        <button id="upchk" ${busy ? "disabled" : ""}>最新の版を確かめる</button>
+      </div>
+      <div class="tip"><b>更新のしくみ</b>:ボタンを押すと、Pi の中の「更新係」が GitHub の公式リポジトリから新しい版を取ってきて、入れ替えて起動し直します。
+      <ul><li>更新中の数分間は、この画面と見回りが止まります。終わると自動で戻ります(見回りは止まっていたあいだに届いたメールから続けます)。</li>
+      <li>アカウント・ルール・履歴・学習データと、設定(.env)はそのまま残ります。</li>
+      <li>失敗したときは、下の「記録」に理由が出ます。</li></ul></div>`}
+    ${u.log ? `<details ${st.state === "failed" || busy ? "open" : ""}><summary>前回の更新の記録</summary><pre class="mono" style="white-space:pre-wrap;max-height:320px;overflow:auto;background:var(--inbg);padding:10px;border-radius:10px">${esc(u.log)}</pre></details>` : ""}
+    ${u.history.length ? `<h3>これまでの更新</h3><table><tr><th>日時</th><th>版</th><th>結果</th></tr>${u.history.map((h) => `<tr><td>${fmtTime(h.finished || h.started)}</td><td>v${esc(h.from || "?")} → ${esc(h.to || "?")}</td><td>${h.state === "done" ? '<span class="badge ok">成功</span>' : '<span class="badge ng">失敗</span>'} <span class="sub">${esc(h.message || "")}</span></td></tr>`).join("")}</table>` : ""}
+  </div>`;
+  const go = $("#upgo");
+  if (go) go.onclick = async () => {
+    if (!confirm(`${u.latest} に更新します。数分間、この画面と見回りが止まります。よろしいですか?`)) return;
+    try { await api("/api/admin/update", { tag: u.latest }); toast("更新を受け付けました"); update(); } catch (e) { toast(e.message, true); }
+  };
+  const chk = $("#upchk");
+  if (chk) chk.onclick = () => update(true);
+  if (busy) UPTIMER = setTimeout(() => ATAB === "update" && update(), 4000);
 }
 
 function about() {

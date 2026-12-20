@@ -1,0 +1,10 @@
+# Patrol Frost Server — 更新係(札が置かれたときだけ動く)
+[Unit]
+Description=Patrol Frost Server updater
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/lib/patrol-frost-server/updater.sh
+TimeoutStartSec=3600
