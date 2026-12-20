@@ -230,6 +230,18 @@ function orderTip() {
   return `<div class="tip"><b>メールが届いたときの調べる順番</b>:① 許可リスト → ② 拒否リスト → ③ 自分のルール(上から順に) → ④ 迷惑メールの判定(点数)。<b>最初に当てはまったものの動作だけ</b>を行い、そこで終わります。</div>`;
 }
 
+// ---- 学習の進み具合 ----
+function learnBox() {
+  const l = ME.account.learned, ok = l.spam >= l.min && l.ham >= l.min;
+  const bar = (n, label) => `<div style="flex:1 1 220px"><div style="display:flex;justify-content:space-between;font-size:13px"><span>${label}</span><b>${n} / ${l.min} 通${n >= l.min ? " ✓" : ""}</b></div>
+    <div style="height:8px;border-radius:99px;background:var(--soft2);overflow:hidden;margin-top:4px"><div style="height:100%;width:${Math.min(100, (n / l.min) * 100)}%;background:${n >= l.min ? "var(--ok)" : "var(--accent)"}"></div></div></div>`;
+  return `<div class="tip ${ok ? "" : "warn"}"><b>学習の進み具合</b> ${ok ? '<span class="badge ok">判定に使われています</span>' : '<span class="badge warn">まだ判定に使われていません</span>'}
+    <div class="row" style="margin:8px 0 6px;gap:16px">${bar(l.spam, "迷惑メール")}${bar(l.ham, "ふつうのメール")}</div>
+    ${ok ? "学習した内容が、あなたのメールの判定に使われています。見逃しや間違いがあれば、履歴から教え続けると精度が上がります。"
+    : `学習は、<b>迷惑メールとふつうのメールの両方を、それぞれ ${l.min} 通以上</b>教えると判定に使われ始めます。「履歴」で「何もしなかったメールも表示する」をオンにして、迷惑メールには「迷惑メールとして学習」、ふつうのメールには「ふつうのメールとして学習」を押してください。`}
+    ${ME.account.protocol === "imap" ? "" : '<br><span class="muted">POP では、サーバーに残っているメールだけ学習できます(メールソフトが受信して消したものは学習できません)。</span>'}</div>`;
+}
+
 // ---- 状況 ----
 function paneStatus() {
   const a = ME.account;
@@ -248,6 +260,7 @@ function paneStatus() {
     </div>
     <label class="switch"><input type="checkbox" id="en" ${a.enabled ? "checked" : ""}>見回りをする(オフにすると、このアカウントの見回りだけ止めます。設定は残ります)</label>
     <div class="actions"><button id="now" ${a.enabled && !a.paused ? "" : "disabled"}>今すぐ見回る</button><button id="reload">表示を更新</button></div>
+    ${learnBox()}
   </div>
   <div class="card">
     <h2>しくみ</h2>
@@ -255,7 +268,8 @@ function paneStatus() {
     ${orderTip()}
     ${a.protocol === "imap" ? `<div class="tip">IMAP では、調べたメールを<b>既読にしません</b>。迷惑メールと判断したら、選んだ動作(印・件名・迷惑メールフォルダ・ゴミ箱・削除)を行います。</div>`
     : `<div class="tip warn"><b>POP の注意</b>:POP では、メールソフトがこのサーバーより先にメールを受信すると、迷惑メールも受け取ってしまいます。<b>メールソフトの自動受信の間隔を、見回りの間隔(${a.interval_min} 分)より長く</b>(5〜10 分など)しておくと、ほとんど防げます。また、見回り中はメールソフトの受信が一瞬「使用中」になることがあります(次の受信で取れます)。</div>`}
-    <div class="tip">迷惑メールの判定には、オープンソースの迷惑メールフィルター <b>rspamd</b> を使います。送信元の評判(ブラックリスト)、なりすましの確認(SPF・DKIM・DMARC)、よく出回っている迷惑メールとの照合、あなたが教えた内容の学習などを組み合わせて<b>点数</b>を付けます。点数が高いほど迷惑メールらしいという意味です。</div>
+    <div class="tip">迷惑メールの判定には、オープンソースの迷惑メールフィルター <b>rspamd</b> を使います。送信元の評判(ブラックリスト)、なりすましの確認(SPF・DKIM・DMARC)、よく出回っている迷惑メールとの照合、あなたが教えた内容の学習などを組み合わせて<b>点数</b>を付けます。点数が高いほど迷惑メールらしいという意味です。<br>
+    なお、送信元の確認に<b>合格しただけでは点数を下げません</b>(迷惑メール業者も自分のドメインで合格するため)。確認に<b>失敗した</b>ときは、なりすましの疑いとして点数を上げます。</div>
   </div>`;
   $("#en").onchange = async (e) => { if (await savePrefs({ enabled: e.target.checked }, e.target.checked ? "見回りを再開しました" : "見回りを止めました")) paneStatus(); };
   $("#now").onclick = async () => { try { await api("/api/patrol-now", {}); toast("見回りを始めます。少ししてから「表示を更新」を押してください"); } catch (e) { toast(e.message, true); } };
@@ -433,10 +447,12 @@ async function paneHistory() {
     <p class="lead">見回りで調べたメールと、行った動作です(新しい順。古いものから自動で消えます)。メールの本文は保存していません。</p>
     <div class="tip"><b>ボタンの意味</b><ul>
       <li><b>迷惑メールではない</b>:学習させて、次から迷惑メールと判定しにくくします。${pop ? "POP では、サーバーに残っているメールだけ学習できます(削除したものは戻せません)。" : "あわせて、行った動作を元に戻します(受信箱へ戻す・印を外す・件名を戻す)。"}</li>
+      <li><b>ふつうのメールとして学習</b>:何もしなかった(ふつうの)メールを、ふつうのメールとして学習させます。メールには何もしません。学習を判定に使うには、ふつうのメールも ${ME.account.learned.min} 通以上必要です。</li>
       <li><b>迷惑メールとして学習</b>:見逃した迷惑メールを学習させ、「迷惑メールの判定」で選んだ動作も行います。</li>
       <li><b>許可へ / 拒否へ</b>:差出人のアドレスを許可リスト・拒否リストに入れます。</li>
       <li><b>ドメインを許可へ / ドメインを拒否へ</b>:差出人のドメイン(@ より後ろ)を入れます。そのドメインと、その下のドメインから届くメールすべてが対象です。会社や取引先をまとめて通すときや、迷惑メール業者のドメインをまとめて止めるときに使います。gmail.com などの無料メールのドメインは、入れる前に確かめます。</li></ul>
       学習は、あなたのアカウント専用です(ほかの人の判定には影響しません)。何通か教えると効き始めます。</div>
+    ${learnBox()}
     <label class="switch"><input type="checkbox" id="all" ${HIST_ALL ? "checked" : ""}>何もしなかったメールも表示する</label>
     <div id="hist"><p class="muted">読み込み中…</p></div>
   </div>`;
@@ -449,15 +465,18 @@ async function paneHistory() {
     : h.kind === "restored" ? '<span class="badge ok">元に戻した</span>' : '<span class="badge">何もしない</span>';
   $("#hist").innerHTML = `<table class="hist"><tr><th style="width:90px">日時</th><th>差出人・件名</th><th style="width:70px">点数</th></tr>
   ${r.items.map((h) => {
-    const canNot = (h.kind === "acted" || h.kind === "logged") && !(pop && h.deleted);
-    const canSpam = ["normal", "allowed", "logged", "restored"].includes(h.kind) && !(pop && h.deleted);
+    const gone = pop && h.deleted;
+    const canNot = (h.kind === "acted" || h.kind === "logged") && !gone && h.learned !== "ham";
+    const canHam = ["normal", "allowed", "restored"].includes(h.kind) && !gone && h.learned !== "ham";
+    const canSpam = ["normal", "allowed", "logged", "restored"].includes(h.kind) && !gone && h.learned !== "spam";
     return `<tr data-id="${h.id}"><td>${fmtTime(h.ts)}</td>
-    <td><div class="subj">${esc(h.subject || "(件名なし)")} ${kindBadge(h)}</div>
+    <td><div class="subj">${esc(h.subject || "(件名なし)")} ${kindBadge(h)}${h.learned ? ` <span class="badge">${h.learned === "spam" ? "迷惑メールとして学習済み" : "ふつうのメールとして学習済み"}</span>` : ""}</div>
       <div class="sub">${esc(h.from_name ? `${h.from_name} <${h.from}>` : h.from)}${h.reason ? ` ・ ${esc(h.reason)}` : ""}${h.partial ? " ・ 大きいメールのため先頭だけ調べました" : ""}</div>
       ${h.err ? `<div class="sub" style="color:var(--ng)">${esc(h.err)}</div>` : ""}
       ${h.symbols && h.symbols.length ? `<details><summary style="font-size:12px">点数の内訳</summary><div class="sub">${h.symbols.map(([s, v]) => `${esc(SYM[s] || s)}(${v > 0 ? "+" : ""}${v})`).join("<br>")}</div></details>` : ""}
       <div class="btns">
         ${canNot ? '<button class="small" data-o="not_spam">迷惑メールではない</button>' : ""}
+        ${canHam ? '<button class="small" data-o="not_spam">ふつうのメールとして学習</button>' : ""}
         ${canSpam ? '<button class="small" data-o="spam">迷惑メールとして学習</button>' : ""}
         ${h.from ? `<button class="small" data-l="allow">許可へ</button><button class="small" data-l="block">拒否へ</button>${h.from.includes("@") ? `<button class="small" data-l="allow" data-s="domain" title="${esc(h.from.split("@").pop())} のすべての差出人">ドメインを許可へ</button><button class="small" data-l="block" data-s="domain" title="${esc(h.from.split("@").pop())} のすべての差出人">ドメインを拒否へ</button>` : ""}` : ""}
       </div></td>
@@ -467,7 +486,7 @@ async function paneHistory() {
     const id = +tr.dataset.id;
     $$("button[data-o]", tr).forEach((b) => (b.onclick = async () => {
       b.disabled = true;
-      try { const x = await api("/api/history/op", { id, op: b.dataset.o }); toast(x.message); paneHistory(); } catch (e) { toast(e.message, true); b.disabled = false; }
+      try { const x = await api("/api/history/op", { id, op: b.dataset.o }); toast(x.message); ME = await api("/api/me"); RULES = ME.rules; paneHistory(); } catch (e) { toast(e.message, true); b.disabled = false; }
     }));
     $$("button[data-l]", tr).forEach((b) => (b.onclick = async () => {
       const dom = b.dataset.s === "domain", d = (b.closest("tr").querySelector(".sub").textContent.match(/@([^>\s]+)/) || [])[1] || "";

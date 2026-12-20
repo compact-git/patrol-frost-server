@@ -1,4 +1,4 @@
-# Patrol Frost Server v1.0.0
+# Patrol Frost Server v1.1.0
 
 メールボックスを数分おきに**見回って**、迷惑メールを片付ける常設サーバー用の部品です。
 利用者それぞれが、自分のメールアドレスとパスワードで画面に入り、自分のメールの見回りを設定します。
@@ -40,7 +40,7 @@ Debian / Raspberry Pi OS 12(bookworm)以降、または Ubuntu 22.04 以降で:
 curl -fsSL https://raw.githubusercontent.com/compact-git/patrol-frost-server/main/install.sh | sudo bash
 ```
 
-- 入るのは `VERSION` の版のタグ(`v1.0.0`)です。タグがまだ無いときは main の最新を入れます
+- 入るのは `VERSION` の版のタグ(`v1.1.0`)です。タグがまだ無いときは main の最新を入れます
 - 機種は自動で判定します(下の「対応する機種とメモリ」)
 - Docker が無ければ入れます。置き場所は `/opt/patrol-frost-server`、データは `/opt/patrol-frost-server/data` です
 - ポートを変えるときは `... | sudo bash -s -- --port 8586`
@@ -104,14 +104,16 @@ curl -fsSL https://raw.githubusercontent.com/compact-git/patrol-frost-server/mai
 - POP:サーバーに残っている新しいメール(UIDL)を調べ、「すぐに削除」のものだけ消して QUIT で確定します。途中で切れたときは削除を取り消し、次の見回りでやり直します
 - パスワードは、見回り用に暗号化したもの(鍵は `data/app/secret.key`)と、本人確認用のハッシュ(scrypt)で保存します
 - ログインに 3 回続けて失敗したアカウントは見回りを止め、利用者が新しいパスワードでログインし直すと再開します
+- 点数の付け方:送信元の確認(SPF・DKIM・DMARC・ARC)に**合格**したときと、信頼できる送信元の一覧(DNSWL・Mailspike)に載っているときのマイナス点は 0 にしています(迷惑メール業者も合格・掲載されていることが多く、迷惑メールがマイナス点になるのを防ぐため)。確認に**失敗**したときと、ブラックリストに載っているときのプラス点はそのままです。設定は `filter/rspamd/local.d/` の `policies_group.conf`・`rbl_group.conf`・`composites.conf` です
+- 学習(ベイズ)は利用者ごとに分かれていて、迷惑メールとふつうのメールをそれぞれ 10 通以上教えると判定に使われます。個人用画面の「状況」と「履歴」に、学習の進み具合を表示します
 
 ## データとバックアップ
 
 `data/app`(アカウント・ルール・履歴・暗号化の鍵)と `data/filter`(学習データ)です。バックアップは `data` フォルダごと保存してください。`secret.key` を無くすと、保存したパスワードが読めなくなります(利用者がログインし直せば直ります)。
 
-## 実機での確認の状況(v1.0.0)
+## 実機での確認の状況(v1.1.0)
 
-v1.0.0 は正式版です。見回り・判定・画面の動作は、Linux 環境で Dovecot(IMAP / POP)と rspamd 3.8 を使って確かめています。次の項目は実機でまだ確かめていないため、問題が見つかったら更新で直します。
+v1.0.0 から正式版です。見回り・判定・画面の動作は、Linux 環境で Dovecot(IMAP / POP)と rspamd 3.8 を使って確かめています。次の項目は実機でまだ確かめていないため、問題が見つかったら更新で直します。
 
 - [ ] Raspberry Pi 5 でのコンテナの作成(`debian:trixie-slim` から rspamd・Unbound・Valkey・Python を入れる)と起動
 - [ ] filter コンテナの中の Unbound で、公開ブラックリスト(Spamhaus など)の問い合わせが通ること(管理者画面の「状況」と、履歴の「点数の内訳」で確認)

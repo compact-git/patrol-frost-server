@@ -84,7 +84,7 @@ def acc_view(acc):
         "last_check": acc["last_check"], "last_ok": acc["last_ok"], "last_error": acc["last_error"],
         "fail_count": acc["fail_count"], "next_check": nxt, "running": acc["id"] in engine._running,
         "stat_checked": acc["stat_checked"], "stat_acted": acc["stat_acted"], "created": acc["created"],
-        "prefs": prefs, "threshold": engine.threshold(prefs),
+        "prefs": prefs, "threshold": engine.threshold(prefs), "learned": engine.learn_progress(acc),
     }
 
 

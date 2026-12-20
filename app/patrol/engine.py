@@ -26,6 +26,8 @@ FIELDS = {"from_addr", "from_name", "from_domain", "to", "subject", "body", "att
 TEXT_OPS = {"contains", "not_contains", "equals", "starts", "ends", "regex"}
 NUM_OPS = {"ge", "lt"}
 BATCH = 200            # 1 回の見回りで調べる最大の通数
+MIN_LEARNS = 10        # 学習が判定に使われるまでの通数(filter/rspamd/local.d/classifier-bayes.conf の min_learns と同じ)
+ACTED_KINDS = ("acted", "logged")
 MAX_WORKERS = 4
 
 _locks = {}
@@ -293,7 +295,9 @@ def _learn_junk(acc, box, prefs, state):
         mail = Mail(raw, partial)
         if mail.msgid and mail.msgid in ours:
             continue     # 見回りが入れたものは学習しない(誤判定を強めないため)
-        rspamd_learn(raw, acc["email"], True)
+        ok, why = rspamd_learn(raw, acc["email"], True)
+        if ok:
+            count_learn(state, True, why)
     store.save_state(acc["id"], state)
     box.select("INBOX")
 
@@ -351,6 +355,32 @@ def _patrol_pop(acc, pw):
     return checked, acted
 
 
+# ================= 学習の数 =================
+def count_learn(state, spam, why=""):
+    """学習した通数を数える(同じメールを 2 回学習したときは数えない)。state は呼び出し側が保存する。"""
+    if why == "already":
+        return
+    k = "learned_spam" if spam else "learned_ham"
+    state[k] = int(state.get(k, 0)) + 1
+
+
+def learn_progress(acc):
+    st = store.acc_state(acc)
+    return {"spam": int(st.get("learned_spam", 0)), "ham": int(st.get("learned_ham", 0)), "min": MIN_LEARNS}
+
+
+def _save_learn(acc_id, spam, ok, why, prev=None):
+    """prev: このメールを前に学習した種類(反対の種類で学習し直したときは、前の数を 1 減らす)"""
+    if not ok:
+        return
+    st = store.acc_state(store.account(acc_id))
+    count_learn(st, spam, why)
+    if prev in ("spam", "ham") and prev != ("spam" if spam else "ham"):
+        k = "learned_" + prev
+        st[k] = max(0, int(st.get(k, 0)) - 1)
+    store.save_state(acc_id, st)
+
+
 # ================= 履歴からの操作(学習・戻す) =================
 def _imap_locate(box, entry, prefs):
     """履歴のメールが今どこにあるか。戻り値 (folder, uid) か (None, None)"""
@@ -378,6 +408,8 @@ def history_op(acc_id, hid, op):
         return False, "見つかりません"
     if not entry.get("msgid") and acc["protocol"] == "imap":
         return False, "このメールには Message-ID が無いため、サーバー上で探せません"
+    if entry.get("learned") == ("spam" if op == "spam" else "ham"):
+        return True, "このメールはすでに学習済みです"
     prefs = store.acc_prefs(acc)
     pw = store.dec(acc["pw_enc"])
     lock = acc_lock(acc_id)
@@ -403,10 +435,14 @@ def _imap_op(acc, prefs, pw, entry, op):
             return False, "サーバー上にメールが見つかりません(すでに削除されたか、移動されています)"
         raw, _ = box.fetch(uid, 0)
         ok, why = rspamd_learn(untag_subject(raw) if op == "not_spam" else raw, acc["email"], op == "spam")
-        learned = "学習しました" if ok else f"学習できませんでした({why})"
-        msg = learned
+        _save_learn(acc["id"], op == "spam", ok, why, entry.get("learned"))
+        msg = (("迷惑メールとして" if op == "spam" else "ふつうのメールとして") + "学習しました"
+               + ("(前にも学習済みでした)" if why == "already" else "")) if ok else f"学習できませんでした({why})"
+        if ok:
+            entry["learned"] = "spam" if op == "spam" else "ham"
+        was_acted = entry.get("kind") in ACTED_KINDS
         if op == "not_spam":
-            a = entry.get("action")
+            a = entry.get("action") if was_acted else "none"
             if a == "flag":
                 box.unflag_spam(uid)
                 msg += "。[spam] の印を外しました"
@@ -423,7 +459,8 @@ def _imap_op(acc, prefs, pw, entry, op):
                 store.add_skip(acc["id"], entry.get("msgid"))
                 if box.move(uid, "INBOX"):
                     msg += "。受信箱に戻しました"
-            entry.update(kind="restored", restored=int(time.time()))
+            if was_acted:
+                entry.update(kind="restored", restored=int(time.time()))
         else:
             a = prefs["spam_action"]
             if a == "flag":
@@ -440,7 +477,7 @@ def _imap_op(acc, prefs, pw, entry, op):
                 box.delete(uid, prefs.get("trash_folder"))
             if a not in ("log", "allow", "none"):
                 msg += f"。「{ACTIONS[a][0]}」を行いました"
-            entry.update(kind="acted", action=a, reason="手動で迷惑メールに指定")
+            entry.update(kind=_kind(a) if a != "none" else "logged", action=a, reason="手動で迷惑メールに指定")
         store.update_history(acc["id"], entry["id"], entry)
         return True, msg
     finally:
@@ -458,15 +495,20 @@ def _pop_op(acc, prefs, pw, entry, op):
             return False, "サーバー上にメールが見つかりません(メールソフトが受信して消した可能性があります)"
         raw, _ = box.fetch(num, 0)
         ok, why = rspamd_learn(raw, acc["email"], op == "spam")
-        msg = "学習しました" if ok else f"学習できませんでした({why})"
+        _save_learn(acc["id"], op == "spam", ok, why, entry.get("learned"))
+        msg = (("迷惑メールとして" if op == "spam" else "ふつうのメールとして") + "学習しました"
+               + ("(前にも学習済みでした)" if why == "already" else "")) if ok else f"学習できませんでした({why})"
+        if ok:
+            entry["learned"] = "spam" if op == "spam" else "ham"
         if op == "spam" and prefs["spam_action"] == "delete":
             box.dele(num)
             entry["deleted"] = True
             msg += "。サーバーから削除しました"
         box.close()
-        entry.update(kind="acted" if op == "spam" else "restored",
-                     action=prefs["spam_action"] if op == "spam" else entry.get("action"),
-                     reason="手動で迷惑メールに指定" if op == "spam" else entry.get("reason"))
+        if op == "spam":
+            entry.update(kind=_kind(prefs["spam_action"]), action=prefs["spam_action"], reason="手動で迷惑メールに指定")
+        elif entry.get("kind") in ACTED_KINDS:
+            entry.update(kind="restored")
         store.update_history(acc["id"], entry["id"], entry)
         return True, msg
     except Exception:
