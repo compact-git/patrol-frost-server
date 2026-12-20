@@ -11,7 +11,7 @@
 # Copyright (c) compact — MIT License
 set -euo pipefail
 
-VERSION=1.2.0
+VERSION=1.2.1
 REPO=compact-git/patrol-frost-server
 TAG="v$VERSION"
 PORT=""
@@ -162,11 +162,14 @@ PORT=$(grep -E '^PFS_PORT=' .env | cut -d= -f2)
 PORT=${PORT:-8585}
 
 # ほかのソフトがそのポートを使っていないか(更新のときの自分のコンテナは除く)
+# 自分のコンテナが登録しているポートは、止まっていても読める(docker inspect)。
+# 出力はいったん変数に受けてから調べる(パイプの途中で打ち切ると、pipefail で失敗扱いになるため)
 PREFIX=$(grep -E '^PFS_PREFIX=' .env | cut -d= -f2 || true)
 PREFIX=${PREFIX:-pfs}
-if docker port "$PREFIX-app" 8585/tcp 2>/dev/null | grep -q ":$PORT\$"; then
-  :
-elif (exec 3<>"/dev/tcp/127.0.0.1/$PORT") 2>/dev/null; then
+OURS=0
+MINE=$(docker inspect -f '{{range $p, $b := .HostConfig.PortBindings}}{{range $b}}{{.HostPort}} {{end}}{{end}}' "$PREFIX-app" 2>/dev/null || true)
+case " $MINE " in *" $PORT "*) OURS=1 ;; esac
+if [ "$OURS" = 0 ] && (exec 3<>"/dev/tcp/127.0.0.1/$PORT") 2>/dev/null; then
   die "ポート $PORT はほかのソフトが使っています。--port で別の番号を指定してください(例: --port 8586)"
 fi
 
