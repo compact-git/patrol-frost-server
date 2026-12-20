@@ -169,6 +169,12 @@ PREFIX=${PREFIX:-pfs}
 OURS=0
 MINE=$(docker inspect -f '{{range $p, $b := .HostConfig.PortBindings}}{{range $b}}{{.HostPort}} {{end}}{{end}}' "$PREFIX-app" 2>/dev/null || true)
 case " $MINE " in *" $PORT "*) OURS=1 ;; esac
+# Multi Frost Server に組み込まれた Patrol Frost Server(mfs-patrol-app)が動いている Pi では、単体の導入はしない
+if [ "$OURS" = 0 ] && docker ps -a --format '{{.Names}}' 2>/dev/null | grep -qx 'mfs-patrol-app'; then
+  die "この Pi では、Multi Frost Server に組み込まれた Patrol Frost Server(迷惑メール監視)が動いています。
+  単体の Patrol Frost Server は入れずに、そのまま使ってください。
+  更新は Multi Frost Server の更新に合わせて行われます(Multi Frost Server の管理画面から更新してください)。"
+fi
 if [ "$OURS" = 0 ] && (exec 3<>"/dev/tcp/127.0.0.1/$PORT") 2>/dev/null; then
   die "ポート $PORT はほかのソフトが使っています。--port で別の番号を指定してください(例: --port 8586)"
 fi
