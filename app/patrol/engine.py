@@ -160,7 +160,7 @@ def ai_context(acc, prefs, rules):
     b = ai.Budget(mode)
     if mode == "local" and acc["protocol"] == "pop":
         b.left = 3      # POP は見回りのあいだサーバーにつなぎっぱなしなので、長く待たせない
-    return {"mode": mode, "s": s, "budget": b, "ham_senders": ai.ham_senders(acc["id"]),
+    return {"mode": mode, "s": s, "budget": b, "ham_senders": ai.ham_senders(acc["id"]), "key": ai.key_for(mode, prefs, s),
             "uses_score": uses_score(rules)}
 
 
@@ -176,7 +176,7 @@ def apply_ai(acc, prefs, mail, out, ctx, force=False):
         out["ai"] = {"skipped": "今日 AI に送れる通数の上限に達したため、点数だけで判定しました"}
         return
     try:
-        v = ai.judge(mail, [[n, 0] for n in out.get("names") or []] or out["symbols"], mode, acc["id"], ctx["s"])
+        v = ai.judge(mail, [[n, 0] for n in out.get("names") or []] or out["symbols"], mode, acc["id"], ctx["s"], ctx.get("key"))
     except ai.AIError as e:
         out["ai"] = {"error": str(e)}
         return

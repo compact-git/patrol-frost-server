@@ -511,16 +511,26 @@ async function paneAI() {
   try { AI = await api("/api/ai"); } catch (e) { $("#pane").innerHTML = `<div class="card"><p class="tip ng">${esc(e.message)}</p></div>`; return; }
   const a = AI, p = a.prefs, imap = a.protocol === "imap";
   const anyAI = a.available.local || a.available.gemini || a.available.groq;
+  const src = (k) => { const c = a.cloud[k]; return !c ? "" : c.source === "own" ? "(自分の API キー)" : c.source === "shared" ? "(共用の API キー)" : ""; };
   const opt = (k, desc) => {
     const ok = a.available[k];
-    return `<label><input type="radio" name="aim" value="${k}" ${p.ai_mode === k ? "checked" : ""} ${ok ? "" : "disabled"}>${esc(a.names[k])}${ok ? "" : "(管理者が使えるようにしていません)"}<small>${desc}</small></label>`;
+    const why = a.cloud[k] && a.user_keys ? "(下で自分の API キーを入れると選べます)" : "(管理者が使えるようにしていません)";
+    return `<label><input type="radio" name="aim" value="${k}" ${p.ai_mode === k ? "checked" : ""} ${ok ? "" : "disabled"}>${esc(a.names[k])}${ok ? src(k) : why}<small>${desc}</small></label>`;
+  };
+  const keyRow = (k) => {
+    const c = a.cloud[k];
+    return `<div class="tip"><b>${esc(c.name)}</b> ${c.own ? '<span class="badge ok">自分のキー:設定済み</span>' : c.shared ? '<span class="badge">共用のキーを使っています</span>' : '<span class="badge warn">キーがありません</span>'}
+      <div class="row" style="margin-top:6px"><div><input type="password" id="ok_${k}" placeholder="${c.own ? "変えるときだけ入れる" : "自分の API キーを貼り付け"}" autocomplete="off"></div>
+      <div class="actions" style="margin:0"><button data-ks="${k}">保存</button>${c.own || c.shared ? `<button data-kt="${k}">AI を確かめる</button>` : ""}${c.own ? `<button class="danger" data-kc="${k}">自分のキーを消す</button>` : ""}</div></div>
+      <p class="muted" style="font-size:13px;margin:4px 0 0">キーの作り方:<a href="${esc(c.key_url)}" target="_blank" rel="noopener">${esc(c.key_url)}</a> を開いてログインし、API キーを作って貼り付けます(無料。支払い方法を登録すると無料枠ではなくなります)。自分のキーがあると、共用のキーより先に使います。キーは暗号化して保存し、管理者にも見えません。</p>
+      <div id="kr_${k}"></div></div>`;
   };
   const tr = a.trial || {}, running = tr.state === "running";
   $("#pane").innerHTML = `
   <div class="card">
     <h2>AI で迷惑メールを見分ける ${a.active !== "off" ? '<span class="badge ok">使っています</span>' : '<span class="badge">使っていません</span>'}</h2>
     <p class="lead">点数の判定は日本語の文面を読めないため、銀行・通販・宅配などを名乗るフィッシングを見逃しがちです。AI に文面を読ませて、<b>迷惑メールなら ${p.ai_weight} 点を足し、ふつうのメールなら ${p.ai_ham_weight} 点を引きます</b>。最後の判断(許可リスト → 拒否リスト → ルール → 点数)は今までどおりです。</p>
-    ${anyAI ? "" : '<div class="tip warn">このサーバーでは、まだ AI が使えるようになっていません。使いたいときは、管理者に頼んでください。</div>'}
+    ${anyAI ? "" : `<div class="tip warn">このサーバーでは、まだ AI が使えるようになっていません。${a.user_keys ? "下の「自分の API キーを使う」で、自分の Gemini・Groq のキーを入れると使えます。" : "使いたいときは、管理者に頼んでください。"}</div>`}
     <div class="choice">
       ${opt("off", "今までどおり、点数だけで判定します。")}
       ${opt("local", `このサーバー(Pi)の上の AI。メールを外に出しません。そのかわり 1 通に 20〜60 秒ほどかかり、1 回の見回りで AI に聞くのは ${imap ? 8 : 3} 通までです(残りは点数だけで判定)。${a.local.ready ? "" : a.available.local ? "<br><b>管理者がまだモデルを取得していません。</b>" : ""}`)}
@@ -528,6 +538,9 @@ async function paneAI() {
       ${opt("groq", "Groq の AI。速くて賢いが、メールの中身が Groq に送られます。")}
     </div>
     <div id="consent" class="hidden"></div>
+    ${a.user_keys ? `<details ${!anyAI || a.cloud.gemini.own || a.cloud.groq.own ? "open" : ""}><summary style="font-size:14px">自分の API キーを使う(Gemini・Groq)</summary>
+      <p class="muted" style="font-size:13px">共用のキーは家族みんなで無料枠を分け合います。自分のキーを入れると、自分の無料枠で使えます(回数の上限を気にせずに済みます)。</p>
+      ${keyRow("gemini")}${keyRow("groq")}</details>` : ""}
     <details><summary style="font-size:13px">点数の足し引き</summary>
       <div class="row"><div><label>AI が「迷惑メール」と言ったときに足す点数</label><input type="number" step="0.5" id="aw" value="${p.ai_weight}"></div>
       <div><label>AI が「ふつう」と言ったときに引く点数</label><input type="number" step="0.5" id="ahw" value="${p.ai_ham_weight}"></div></div>
@@ -579,6 +592,23 @@ async function paneAI() {
       <label class="switch" style="margin-top:8px"><input type="checkbox" id="agree">内容を読み、送ることに同意します(あとで「使わない」か「Pi の上の AI」に変えると、同意を取り消せます)</label></div>`;
   };
   $$("input[name=aim]").forEach((r) => (r.onchange = showConsent));
+  $$("[data-ks]").forEach((bt) => (bt.onclick = async () => {
+    const k = bt.dataset.ks, v = $("#ok_" + k).value.trim();
+    if (!v) return toast("API キーを貼り付けてください", true);
+    try { await api("/api/ai/key", { name: k, key: v }); toast("自分のキーを保存しました"); paneAI(); } catch (e) { toast(e.message, true); }
+  }));
+  $$("[data-kc]").forEach((bt) => (bt.onclick = async () => {
+    if (!confirm("自分の API キーを消しますか?(共用のキーがあれば、それを使います)")) return;
+    try { await api("/api/ai/key", { name: bt.dataset.kc, clear: true }); toast("消しました"); paneAI(); } catch (e) { toast(e.message, true); }
+  }));
+  $$("[data-kt]").forEach((bt) => (bt.onclick = async () => {
+    const k = bt.dataset.kt, out = $("#kr_" + k);
+    out.innerHTML = '<p class="muted">確かめています…</p>';
+    try {
+      const r = await api("/api/ai/test", { mode: k }), v = r.result;
+      out.innerHTML = `<div class="tip ${v.verdict === "spam" ? "" : "warn"}">${r.source === "own" ? "自分のキー" : "共用のキー"}で、見本のフィッシングメールを判定させました:<b>${v.verdict === "spam" ? "迷惑メール" : "ふつうのメール"}</b>(自信 ${v.confidence}%)・${esc(v.reason)} ・ ${v.sec} 秒</div>`;
+    } catch (e) { out.innerHTML = `<div class="tip ng">${esc(e.message)}</div>`; }
+  }));
   showConsent();
   $("#aisave").onclick = async () => {
     const m = $("input[name=aim]:checked").value, body = { ai_mode: m, ai_weight: +$("#aw").value, ai_ham_weight: +$("#ahw").value };

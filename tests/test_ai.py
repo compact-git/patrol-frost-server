@@ -209,6 +209,22 @@ class T(unittest.TestCase):
         finally:
             c.stop()
 
+    def test_7_own_key(self):
+        store.set_setting("ai_groq", False)
+        store.set_setting("ai_groq_key", "")
+        self.assertFalse(ai.available(None, {}).get("groq"))
+        prefs = {"ai_groq_key_own": store.enc("gsk_own"), "ai_mode": "groq", "ai_consent": 1, "ai_consent_mode": "groq"}
+        self.assertEqual(ai.key_for("groq", prefs), "gsk_own")
+        self.assertEqual(ai.key_source("groq", prefs), "own")
+        self.assertEqual(ai.active_mode(prefs), "groq")
+        store.set_setting("ai_groq", True)
+        store.set_setting("ai_groq_key", store.enc("gsk_shared"))
+        self.assertEqual(ai.key_for("groq", prefs), "gsk_own")        # 自分のキーが先
+        self.assertEqual(ai.key_for("groq", {}), "gsk_shared")
+        store.set_setting("ai_user_keys", False)
+        self.assertEqual(ai.key_for("groq", prefs), "gsk_shared")     # 管理者が OFF にしたら共用だけ
+        store.set_setting("ai_user_keys", True)
+
 
 if __name__ == "__main__":
     unittest.main()

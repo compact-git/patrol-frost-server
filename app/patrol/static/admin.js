@@ -209,7 +209,8 @@ async function aiPane() {
   const cloud = (k) => {
     const c = a.cloud[k], on = a["ai_" + k], has = a["has_" + k + "_key"];
     return `<div class="card"><h2>${esc(c.name)}(クラウド・無料枠)</h2>
-      <label class="switch"><input type="checkbox" id="${k}on" ${on ? "checked" : ""}>利用者が選べるようにする</label>
+      <label class="switch"><input type="checkbox" id="${k}on" ${on ? "checked" : ""}>この共用のキーを、利用者が使えるようにする</label>
+      <p class="muted" style="font-size:13px;margin-top:0">共用のキーは、家族みんなで無料枠を分け合います。自分のキーを入れた人は、そちらを使います(今 ${a.own_keys[k]} 人)。</p>
       <div class="tip warn"><b>プライバシー</b>:利用者が選ぶと、その人のメールの中身(差出人・件名・本文の先頭)が ${esc(c.name)} に送られます。${esc(c.privacy)}利用者は、画面で同意してから使います。</div>
       <label>API キー ${has ? '<span class="badge ok">設定済み</span>' : '<span class="badge warn">未設定</span>'}</label>
       <input type="password" id="${k}key" placeholder="${has ? "変えるときだけ入れる" : "API キーを貼り付け"}" autocomplete="off">
@@ -241,6 +242,8 @@ async function aiPane() {
   </div>
   ${cloud("gemini")}${cloud("groq")}
   <div class="card"><h2>共通の設定</h2>
+    <label class="switch"><input type="checkbox" id="ukeys" ${a.ai_user_keys ? "checked" : ""}>利用者が、自分の API キー(Gemini・Groq)を使えるようにする</label>
+    <p class="muted" style="font-size:13px;margin-top:0">ON にすると、利用者が個人用画面の「AI」で自分のキーを入れられます(共用のキーが無くても使えます)。キーは暗号化して保存し、管理者にも見えません。メールの中身を送ることへの同意は、どちらのキーでも本人がします。</p>
     <div class="row"><div><label>クラウドに送る通数の上限(1 人 1 日)</label><input type="number" id="daily" value="${a.ai_cloud_daily}" min="10" max="5000"></div>
     <div><label>要約を作る時刻(カンマで区切る)</label><input type="text" id="stimes" value="${esc(a.ai_summary_times)}" placeholder="7:00,18:00"></div></div>
     <p class="muted" style="font-size:13px">無料枠は 1 日あたりの回数に上限があります。上限を超えた分は、AI を使わずに点数だけで判定します。</p>
@@ -272,7 +275,7 @@ async function aiPane() {
     const t = $(`#${k}test`); if (t) t.onclick = () => test(k, `#${k}res`);
     const c = $(`#${k}clr`); if (c) c.onclick = () => confirm("API キーを消しますか?このサービスを選んでいる利用者は、AI を使わない判定に戻ります。") && save({ ["ai_" + k + "_key_clear"]: true, ["ai_" + k]: false }, "キーを消しました");
   }
-  $("#csave").onclick = () => save({ ai_cloud_daily: +$("#daily").value, ai_summary_times: $("#stimes").value });
+  $("#csave").onclick = () => save({ ai_cloud_daily: +$("#daily").value, ai_summary_times: $("#stimes").value, ai_user_keys: $("#ukeys").checked });
 }
 
 function about() {

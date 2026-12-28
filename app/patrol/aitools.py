@@ -43,8 +43,8 @@ def start_trial(acc_id, mode, n):
     acc = store.account(acc_id)
     prefs = store.acc_prefs(acc)
     s = ai.settings()
-    if not ai.available(s).get(mode) or mode == "off":
-        raise ValueError("その AI は、管理者が使えるようにしていません")
+    if not ai.available(s, prefs).get(mode) or mode == "off":
+        raise ValueError("その AI は使えません(管理者が使えるようにするか、自分の API キーを入れてください)")
     p = ai.prefs_of(prefs)
     if ai.is_cloud(mode) and not (p["ai_consent"] and p["ai_consent_mode"] == mode):
         raise ValueError("クラウドの AI を試すには、先に「メールの中身を送ること」への同意が要ります")
@@ -107,6 +107,7 @@ def _trial_run(acc_id, mode, n):
         mails = _read_recent(acc, n)
         st.update(total=len(mails), phase="判定しています")
         s = ai.settings()
+        key = ai.key_for(mode, prefs, s)
         for label, m in mails:
             it = {"folder": label, "from": m.from_addr, "from_name": m.from_name, "subject": m.subject[:200]}
             try:
@@ -120,7 +121,7 @@ def _trial_run(acc_id, mode, n):
                 it["ai"] = {"error": "今日 AI に送れる通数の上限に達しました"}
             else:
                 try:
-                    it["ai"] = ai.judge(m, syms, mode, acc_id, s)
+                    it["ai"] = ai.judge(m, syms, mode, acc_id, s, key)
                 except ai.AIError as e:
                     it["ai"] = {"error": str(e)}
             add, name = ai.adjust(it["ai"], prefs)
@@ -242,7 +243,7 @@ def make_summary(acc_id, manual=False):
         if ai.is_cloud(mode) and not ai.count_cloud(acc_id, mode, s):
             raise RuntimeError("今日 AI に送れる通数の上限に達しました")
         try:
-            text = ai.summarize(mode, items, s)
+            text = ai.summarize(mode, items, s, ai.key_for(mode, prefs, s))
         except ai.AIError as e:
             raise RuntimeError(str(e)) from None
     if acted:

@@ -47,6 +47,7 @@ SETTINGS = {
     "ai_local_model": "qwen3.5:2b",
     "ai_gemini": False, "ai_gemini_key": "", "ai_gemini_model": CLOUD["gemini"]["model"],
     "ai_groq": False, "ai_groq_key": "", "ai_groq_model": CLOUD["groq"]["model"],
+    "ai_user_keys": True,              # 利用者が自分の API キー(Gemini・Groq)を使えるようにする
     "ai_cloud_daily": 300,             # クラウドに送る通数の上限(1 人 1 日)
     "ai_summary_times": "07:00,18:00",  # 要約を作る時刻
 }
@@ -58,6 +59,8 @@ PREFS = {
     "ai_ham_weight": 3.0,     # AI が「ふつう」と言ったときに引く点数
     "summary": False,         # 毎日の要約を作る
     "summary_mail": False,    # 要約をメールでも届ける(IMAP:受信箱に入れる)
+    "ai_gemini_key_own": "",   # 本人の API キー(暗号化。あれば共用のキーより先に使う)
+    "ai_groq_key_own": "",
     "summary_forward": False,  # 要約をほかのアドレスへ送る(確認済みの summary_to へ、本人の送信サーバーで)
 }
 
@@ -108,13 +111,43 @@ def prefs_of(prefs):
     return p
 
 
-def available(s=None):
-    """利用者が選べる AI(管理者が使えるようにしたもの)。"""
+def shared_ok(name, s=None):
+    """管理者の共用のキーで使えるか。"""
+    s = s or settings()
+    return bool(s[f"ai_{name}"] and key_of(name, s))
+
+
+def own_key(name, prefs):
+    enc = (prefs or {}).get(f"ai_{name}_key_own") or ""
+    return store.dec(enc) if enc else ""
+
+
+def key_for(mode, prefs=None, s=None):
+    """この人が使うキー:本人のキーがあればそれ、なければ共用のキー。"""
+    if mode not in CLOUD:
+        return ""
+    s = s or settings()
+    if s.get("ai_user_keys", True):
+        k = own_key(mode, prefs)
+        if k:
+            return k
+    return key_of(mode, s) if s[f"ai_{mode}"] else ""
+
+
+def key_source(mode, prefs=None, s=None):
+    s = s or settings()
+    if mode in CLOUD and s.get("ai_user_keys", True) and own_key(mode, prefs):
+        return "own"
+    return "shared" if mode in CLOUD and shared_ok(mode, s) else ""
+
+
+def available(s=None, prefs=None):
+    """利用者が選べる AI(管理者が使えるようにしたもの・本人のキーがあるもの)。"""
     s = s or settings()
     out = {"off": True}
     out["local"] = bool(s["ai_local"])
-    out["gemini"] = bool(s["ai_gemini"] and key_of("gemini", s))
-    out["groq"] = bool(s["ai_groq"] and key_of("groq", s))
+    for name in CLOUD:
+        out[name] = bool(key_for(name, prefs, s))
     return out
 
 
@@ -128,7 +161,7 @@ def active_mode(prefs, s=None):
     m = p["ai_mode"]
     if m not in MODES or m == "off":
         return "off"
-    if not available(s).get(m):
+    if not available(s, prefs).get(m):
         return "off"
     if is_cloud(m) and not (p["ai_consent"] and p["ai_consent_mode"] == m):
         return "off"
@@ -221,8 +254,8 @@ def _post(url, body, headers, timeout):
         raise AIError(f"AI につながりません:{e}") from None
 
 
-def chat(mode, system, user, json_out=True, s=None, max_tokens=400):
-    """戻り値: 文字列(AI の答え)。"""
+def chat(mode, system, user, json_out=True, s=None, max_tokens=400, key=None):
+    """戻り値: 文字列(AI の答え)。key を渡さないときは共用のキー。"""
     s = s or settings()
     if mode == "local":
         body = {"model": s["ai_local_model"], "stream": False, "think": False, "keep_alive": "10m",
@@ -242,7 +275,7 @@ def chat(mode, system, user, json_out=True, s=None, max_tokens=400):
     c = CLOUD.get(mode)
     if not c:
         raise AIError("AI が選ばれていません")
-    key = key_of(mode, s)
+    key = key or key_of(mode, s)
     if not key:
         raise AIError("API キーが設定されていません")
     body = {"model": s.get(f"ai_{mode}_model") or c["model"], "temperature": 0.1, "max_tokens": max_tokens,
@@ -384,11 +417,11 @@ def parse_verdict(text):
     return {"verdict": v, "confidence": conf, "reason": str(d.get("reason") or "")[:120]}
 
 
-def judge(mail, symbols, mode, acc_id=None, s=None):
+def judge(mail, symbols, mode, acc_id=None, s=None, key=None):
     """1 通を AI に判定させる。戻り値 dict(verdict, confidence, reason, mode, sec)。"""
     t = time.time()
     ex = examples(acc_id) if acc_id else None
-    text = chat(mode, SYSTEM_JUDGE, mail_prompt(mail, symbols, mode, ex), True, s, 200)
+    text = chat(mode, SYSTEM_JUDGE, mail_prompt(mail, symbols, mode, ex), True, s, 200, key)
     out = parse_verdict(text)
     out.update(mode=mode, sec=round(time.time() - t, 1))
     return out
@@ -427,7 +460,7 @@ SYSTEM_SUM = """あなたは家族のメール係です。届いたメールの�
 1 通ごとに「差出人:要点」を 1 行で。全体で 600 文字以内。迷惑メールらしいものには「(あやしい)」と付ける。"""
 
 
-def summarize(mode, items, s=None):
+def summarize(mode, items, s=None, key=None):
     """items: [{from, from_name, subject, body}] 戻り値: 要約の文章。"""
     limit = 15 if mode == "local" else 40
     chars = 250 if mode == "local" else 600
@@ -436,4 +469,4 @@ def summarize(mode, items, s=None):
         body = re.sub(r"\s+", " ", it.get("body") or "").strip()[:chars]
         lines.append(f"{i}. 差出人: {it.get('from_name') or ''} <{it.get('from') or ''}>\n   件名: {it.get('subject') or ''}\n   本文: {body}")
     more = f"\n(ほかに {len(items) - limit} 通あります。件名だけ:" + "、".join((x.get('subject') or '')[:30] for x in items[limit:limit + 30]) + ")" if len(items) > limit else ""
-    return chat(mode, SYSTEM_SUM, "\n".join(lines) + more, False, s, 900)
+    return chat(mode, SYSTEM_SUM, "\n".join(lines) + more, False, s, 900, key)

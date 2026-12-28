@@ -31,6 +31,8 @@ SESSION_SEC = 12 * 3600
 EMAIL_RE = re.compile(r"^[^@\s]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$")
 
 SUM_RUNNING = set()  # 要約を作っているアカウント
+SECRET_PREFS = ("summary_smtp_pw", "ai_gemini_key_own", "ai_groq_key_own")   # 画面には出さない(暗号化して保存)
+KEY_RE = re.compile(r"^[A-Za-z0-9_\-.]+$")
 SESS = {}          # token → {"kind": "user"/"admin", "id": .., "exp": ..}
 SESS_LOCK = threading.Lock()
 FAILS = {}         # key → [時刻, ...]
@@ -88,7 +90,7 @@ def acc_view(acc):
         "last_check": acc["last_check"], "last_ok": acc["last_ok"], "last_error": acc["last_error"],
         "fail_count": acc["fail_count"], "next_check": nxt, "running": acc["id"] in engine._running,
         "stat_checked": acc["stat_checked"], "stat_acted": acc["stat_acted"], "created": acc["created"],
-        "prefs": {k: v for k, v in prefs.items() if k != "summary_smtp_pw"}, "threshold": engine.threshold(prefs), "learned": engine.learn_progress(acc),
+        "prefs": {k: v for k, v in prefs.items() if k not in SECRET_PREFS}, "threshold": engine.threshold(prefs), "learned": engine.learn_progress(acc),
     }
 
 
@@ -439,11 +441,14 @@ class H(BaseHTTPRequestHandler):
     def ai_view(self, acc):
         s = ai.settings()
         prefs = store.acc_prefs(acc)
-        av = ai.available(s)
+        av = ai.available(s, prefs)
         loc = ai.local_status() if s["ai_local"] else {}
         return {"prefs": ai.prefs_of(prefs), "active": ai.active_mode(prefs, s), "available": av,
                 "names": ai.MODE_NAMES, "protocol": acc["protocol"],
-                "cloud": {k: {"name": v["name"], "privacy": v["privacy"]} for k, v in ai.CLOUD.items()},
+                "cloud": {k: {"name": v["name"], "privacy": v["privacy"], "key_url": v["key_url"],
+                              "own": bool(ai.own_key(k, prefs)), "shared": ai.shared_ok(k, s), "source": ai.key_source(k, prefs, s)}
+                          for k, v in ai.CLOUD.items()},
+                "user_keys": bool(s.get("ai_user_keys", True)),
                 "local": {"ready": bool(loc.get("ready")), "running": bool(loc.get("running")),
                           "model": s["ai_local_model"], "label": ai.LOCAL_MODELS.get(s["ai_local_model"], {}).get("label", "")},
                 "summary_times": s["ai_summary_times"], "daily": s["ai_cloud_daily"],
@@ -463,8 +468,8 @@ class H(BaseHTTPRequestHandler):
                 m = b["ai_mode"]
                 if m not in ai.MODES:
                     raise ApiError(400, "AI の選び方が正しくありません")
-                if m != "off" and not ai.available(s).get(m):
-                    raise ApiError(400, "その AI は、管理者が使えるようにしていません")
+                if m != "off" and not ai.available(s, prefs).get(m):
+                    raise ApiError(400, "その AI は使えません(管理者が使えるようにするか、自分の API キーを入れてください)")
                 if ai.is_cloud(m):
                     if b.get("consent") is True:
                         prefs["ai_consent"], prefs["ai_consent_mode"] = int(time.time()), m
@@ -485,6 +490,37 @@ class H(BaseHTTPRequestHandler):
                 prefs["summary_mail"] = bool(b["summary_mail"]) and acc["protocol"] == "imap"
             store.save_prefs(aid, prefs)
             return {"ok": True, **self.ai_view(store.account(aid))}
+        if p == "/api/ai/key":
+            name = str(b.get("name") or "")
+            if name not in ai.CLOUD:
+                raise ApiError(400, "サービスの選び方が正しくありません")
+            if not ai.settings().get("ai_user_keys", True):
+                raise ApiError(403, "このサーバーでは、自分の API キーは使えない設定です(管理者に聞いてください)")
+            prefs = store.acc_prefs(acc)
+            k = f"ai_{name}_key_own"
+            if b.get("clear"):
+                prefs[k] = ""
+            else:
+                v = str(b.get("key") or "").strip()
+                if not v or len(v) > 300 or not KEY_RE.match(v):
+                    raise ApiError(400, "API キーの形が正しくありません(コピーした文字列をそのまま貼り付けてください)")
+                prefs[k] = store.enc(v)
+            store.save_prefs(aid, prefs)
+            if b.get("clear") and prefs.get("ai_mode") == name and not ai.key_for(name, prefs):
+                prefs.update(ai_mode="off", ai_consent=0, ai_consent_mode="")     # 使えるキーが無くなったら、AI を使わない判定に戻す
+                store.save_prefs(aid, prefs)
+            return {"ok": True, **self.ai_view(store.account(aid))}
+        if p == "/api/ai/test":
+            mode = str(b.get("mode") or "")
+            prefs = store.acc_prefs(acc)
+            key = ai.key_for(mode, prefs)
+            if mode not in ai.CLOUD or not key:
+                raise ApiError(409, "API キーがありません")
+            try:
+                v = ai.judge(sample_mail(), [["R_SPF_FAIL", 1]], mode, None, None, key)
+            except ai.AIError as e:
+                raise ApiError(502, str(e))
+            return {"ok": True, "result": v, "source": ai.key_source(mode, prefs)}
         if p == "/api/ai/forward-start":
             try:
                 r = aitools.start_forward(aid, b.get("to"), b.get("smtp") or {}, str(b.get("smtp_password") or ""))
@@ -706,7 +742,7 @@ class H(BaseHTTPRequestHandler):
             return {"ok": True}
         if p == "/api/admin/ai":
             s = ai.settings()
-            for k in ("ai_local", "ai_gemini", "ai_groq"):
+            for k in ("ai_local", "ai_gemini", "ai_groq", "ai_user_keys"):
                 if k in b:
                     store.set_setting(k, bool(b[k]))
             if "ai_local_model" in b:
@@ -797,7 +833,9 @@ def admin_ai_view():
                local=ai.local_status(), models=ai.LOCAL_MODELS, cloud=ai.CLOUD, hint=ai.AI_HINT,
                users={m: (store.q1("SELECT COUNT(*) AS n FROM accounts WHERE json_extract(prefs,'$.ai_mode')=?", (m,)) or {}).get("n", 0)
                       for m in ("local", "gemini", "groq")},
-               summary_users=(store.q1("SELECT COUNT(*) AS n FROM accounts WHERE json_extract(prefs,'$.summary')=1") or {}).get("n", 0))
+               summary_users=(store.q1("SELECT COUNT(*) AS n FROM accounts WHERE json_extract(prefs,'$.summary')=1") or {}).get("n", 0),
+               own_keys={m: (store.q1(f"SELECT COUNT(*) AS n FROM accounts WHERE COALESCE(json_extract(prefs,'$.ai_{m}_key_own'),'')<>''") or {}).get("n", 0)
+                         for m in ("gemini", "groq")})
     return out
 
 
