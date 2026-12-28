@@ -1,0 +1,28 @@
+# VERSION の版が変わったら、その版のタグ v<版> を自動で作る(Multi Frost Server と単体版の更新は、このタグを見て行う)。
+# 版の番号が VERSION・app/patrol/VERSION・install.sh でそろっていないときは作らない。
+name: tag
+on:
+  push:
+    branches: [main]
+    paths: [VERSION]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  tag:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: 版をそろえて確かめ、タグを作る
+        run: |
+          set -e
+          ver=$(tr -d ' \n' < VERSION)
+          [ "$ver" = "$(tr -d ' \n' < app/patrol/VERSION)" ] || { echo "app/patrol/VERSION の版がずれています"; exit 1; }
+          grep -qx "VERSION=$ver" install.sh || { echo "install.sh の VERSION がずれています"; exit 1; }
+          tag="v$ver"
+          if git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null 2>&1; then
+            echo "$tag は作成済みです"; exit 0
+          fi
+          git tag "$tag" "$GITHUB_SHA"
+          git push origin "refs/tags/$tag"
+          echo "$tag を作りました"

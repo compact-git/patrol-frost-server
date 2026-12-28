@@ -615,13 +615,13 @@ class H(BaseHTTPRequestHandler):
             import platform
             lat = updates.cached()
             return {"settings": store.all_settings(), "accounts": accs, "filter": rspamd_status(), "version": VERSION,
-                    "updater": updates.ENABLED, "latest": lat, "newer": bool(lat) and updates.vkey(lat) > updates.vkey(VERSION),
+                    "updater": updates.ENABLED, "updater_mode": updates.MODE, "latest": lat, "newer": bool(lat) and updates.vkey(lat) > updates.vkey(VERSION),
                     "profile": os.environ.get("PFS_PROFILE", "standard"), "mem": os.environ.get("PFS_MEM_INFO", ""),
                     "arch": platform.machine()}
         if p == "/api/admin/ai":
             return admin_ai_view()
         if p.startswith("/api/admin/update"):
-            return updates.state(VERSION, force="force=1" in (urlparse(self.path).query or ""))
+            return {**updates.state(VERSION, force="force=1" in (urlparse(self.path).query or "")), "mode": updates.MODE}
         raise ApiError(404, "見つかりません")
 
     def admin_post(self, p, b):

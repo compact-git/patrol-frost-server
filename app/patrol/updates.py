@@ -1,7 +1,9 @@
 """Patrol Frost Server — 管理者画面からの更新(最新の版の確認と、Pi 側の更新係への「更新の札」)。
 
 画面(コンテナ)ができるのは、データフォルダの update/request に版の名前を書くことだけ。
-実際の更新は、Pi 側の更新係(host/updater.sh、systemd)が行い、結果を update/ に書き残す。
+実際の更新は、次のどちらかが行い、結果を update/ に書き残す(画面はそれを読むだけ):
+- 単体版(PFS_UPDATER=host):Pi 側の更新係(host/updater.sh、systemd)
+- Multi Frost Server に組み込んだとき(PFS_UPDATER=multi):Multi Frost Server の管理画面(Multi の設定のまま入れ直す)
 """
 import json
 import os
@@ -13,7 +15,8 @@ import urllib.request
 import store
 
 REPO = "compact-git/patrol-frost-server"
-ENABLED = os.environ.get("PFS_UPDATER", "none") == "host"
+MODE = os.environ.get("PFS_UPDATER", "none")
+ENABLED = MODE in ("host", "multi")
 TAG_RE = re.compile(r"^v(\d+)\.(\d+)\.(\d+)$")
 _cache = {"at": 0, "latest": "", "error": ""}
 _lock = threading.Lock()
@@ -106,7 +109,7 @@ def request(tag, ai=None):
     st = _read_json(os.path.join(d, "status.json")) or {}
     if st.get("state") == "running" or os.path.exists(os.path.join(d, "request")):
         raise ValueError("すでに更新中です")
-    if ai is not None:
+    if ai is not None and MODE == "host":
         with open(os.path.join(d, "ai"), "w", encoding="ascii") as f:
             f.write("on" if ai else "off")
     tmp = os.path.join(d, "request.tmp")

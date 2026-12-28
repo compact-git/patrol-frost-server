@@ -174,9 +174,9 @@ async function update(force = false) {
         <button class="primary" id="upgo" ${busy || !u.newer ? "disabled" : ""}>${u.newer ? `${esc(u.latest)} に更新する` : "最新の版です"}</button>
         <button id="upchk" ${busy ? "disabled" : ""}>最新の版を確かめる</button>
       </div>
-      <div class="tip"><b>更新のしくみ</b>:ボタンを押すと、Pi の中の「更新係」が GitHub の公式リポジトリから新しい版を取ってきて、入れ替えて起動し直します。
+      ${u.mode === "multi" ? `<div class="tip"><b>更新のしくみ</b>:この Patrol Frost Server は Multi Frost Server に組み込まれています。ボタンを押すと、Multi Frost Server が GitHub の公式リポジトリから新しい版を取ってきて、Multi の設定のまま入れ替えて起動し直します(ボタンを押さなくても、Multi が 6 時間ごとに確かめて自動で更新します)。` : `<div class="tip"><b>更新のしくみ</b>:ボタンを押すと、Pi の中の「更新係」が GitHub の公式リポジトリから新しい版を取ってきて、入れ替えて起動し直します。`}
       <ul><li>更新中の数分間は、この画面と見回りが止まります。終わると自動で戻ります(見回りは止まっていたあいだに届いたメールから続けます)。</li>
-      <li>アカウント・ルール・履歴・学習データと、設定(.env)はそのまま残ります。</li>
+      <li>アカウント・ルール・履歴・学習データと、設定はそのまま残ります。</li>
       <li>失敗したときは、下の「記録」に理由が出ます。</li></ul></div>`}
     ${u.log ? `<details ${st.state === "failed" || busy ? "open" : ""}><summary>前回の更新の記録</summary><pre class="mono" style="white-space:pre-wrap;max-height:320px;overflow:auto;background:var(--inbg);padding:10px;border-radius:10px">${esc(u.log)}</pre></details>` : ""}
     ${u.history.length ? `<h3>これまでの更新</h3><table><tr><th>日時</th><th>版</th><th>結果</th></tr>${u.history.map((h) => `<tr><td>${fmtTime(h.finished || h.started)}</td><td>v${esc(h.from || "?")} → ${esc(h.to || "?")}</td><td>${h.state === "done" ? '<span class="badge ok">成功</span>' : '<span class="badge ng">失敗</span>'} <span class="sub">${esc(h.message || "")}</span></td></tr>`).join("")}</table>` : ""}

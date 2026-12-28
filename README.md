@@ -1,4 +1,4 @@
-# Patrol Frost Server v1.3.0
+# Patrol Frost Server v1.3.1
 
 メールボックスを数分おきに**見回って**、迷惑メールを片付ける常設サーバー用の部品です。
 利用者それぞれが、自分のメールアドレスとパスワードで画面に入り、自分のメールの見回りを設定します。
@@ -42,7 +42,7 @@ Debian / Raspberry Pi OS 12(bookworm)以降、または Ubuntu 22.04 以降で:
 curl -fsSL https://raw.githubusercontent.com/compact-git/patrol-frost-server/main/install.sh | sudo bash
 ```
 
-- 入るのは `VERSION` の版のタグ(`v1.3.0`)です。タグがまだ無いときは main の最新を入れます
+- 入るのは `VERSION` の版のタグ(`v1.3.1`)です。タグがまだ無いときは main の最新を入れます
 - 機種は自動で判定します(下の「対応する機種とメモリ」)
 - Docker が無ければ入れます。置き場所は `/opt/patrol-frost-server`、データは `/opt/patrol-frost-server/data` です
 - ポートを変えるときは `... | sudo bash -s -- --port 8586`
@@ -89,7 +89,7 @@ curl -fsSL https://raw.githubusercontent.com/compact-git/patrol-frost-server/mai
 | `PFS_PORT` | `8585` | 画面のポート |
 | `PFS_ADMIN_PASSWORD` | Multi Frost Server が決めた値 | 管理パスワードを決め打ちにする(画面からは変えられなくなる) |
 | `PFS_TRUST_PROXY` | `1`(Cloudflare Tunnel の後ろに置くとき) | ログイン失敗の回数を利用者の IP ごとに数える |
-| `PFS_UPDATER` | `none` | 管理者画面からの更新を出さない(Multi Frost Server 側でまとめて更新する) |
+| `PFS_UPDATER` | `multi` | 管理者画面の「更新」ボタンで、Multi Frost Server に入れ直してもらう(v1.3.1 から。押さなくても Multi が 6 時間ごとに確かめる) |
 | `COMPOSE_PROFILES` | `ai`(Pi の上の AI を使うとき) | AI のコンテナ(`mfs-patrol-ai`)も動かす |
 | `PFS_AI_MEM` | `3g` / `5g` | AI が使えるメモリの上限 |
 | `PFS_AI_HINT` | `multi` | 管理者画面の「AI」で、Multi Frost Server のカードから入れるよう案内する |
@@ -145,7 +145,7 @@ rspamd の点数は、日本語の文面を読めないため、銀行・通販�
 
 `data/app`(アカウント・ルール・履歴・暗号化の鍵)と `data/filter`(学習データ)です。バックアップは `data` フォルダごと保存してください。`secret.key` を無くすと、保存したパスワードが読めなくなります(利用者がログインし直せば直ります)。
 
-## 実機での確認の状況(v1.3.0)
+## 実機での確認の状況(v1.3.1)
 
 v1.0.0 から正式版です。見回り・判定・画面の動作は、Linux 環境で Dovecot(IMAP / POP)と rspamd 3.8 を使って確かめています。次の項目は実機でまだ確かめていないため、問題が見つかったら更新で直します。
 
@@ -155,6 +155,7 @@ v1.0.0 から正式版です。見回り・判定・画面の動作は、Linux �
 - [ ] ロリポップなどのレンタルサーバー、プロバイダーのメール(POP)での動作と、サーバーの自動検出
 - [ ] Multi Frost Server と同じ Pi での同居(メモリ:app 256MB・filter 640MB が上限)
 - [ ] 32bit 版 Raspberry Pi OS(armhf)での導入と、節約の設定(lite)での動作
+- [ ] Multi Frost Server に組み込んだときの、管理者画面の「更新」ボタン(Multi が入れ直し、進み具合と記録が出る)
 - [ ] Pi の上の AI(Ollama)の導入・モデルの取得と、1 通の判定にかかる時間(Pi 5)
 - [ ] Gemini・Groq の無料枠での判定と、回数の上限に当たったときの動き
 - [ ] 「試す」と毎日の要約(受信箱に入れる要約のメールが、見回りで調べ直されないこと)
@@ -164,3 +165,7 @@ v1.0.0 から正式版です。見回り・判定・画面の動作は、Linux �
 
 MIT License、Copyright (c) compact。使っているソフトウェアのライセンスは [THIRD_PARTY.md](THIRD_PARTY.md) と、画面の「ライセンス」にあります。
 本ソフトはサポートしません。自己責任でご利用ください。
+
+## 版のタグ
+
+`VERSION` を変えて main に送ると、GitHub Actions(`.github/workflows/tag.yml`)がタグ `v<版>` を自動で作ります(`app/patrol/VERSION`・`install.sh` の版とそろっていないときは作りません)。単体版の更新係と Multi Frost Server は、このタグを見て更新します。
