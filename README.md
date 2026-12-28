@@ -168,4 +168,4 @@ MIT License、Copyright (c) compact。使っているソフトウェアのライ
 
 ## 版のタグ
 
-`VERSION` を変えて main に送ると、GitHub Actions(`.github/workflows/tag.yml`)がタグ `v<版>` を自動で作ります(`app/patrol/VERSION`・`install.sh` の版とそろっていないときは作りません)。単体版の更新係と Multi Frost Server は、このタグを見て更新します。
+`VERSION` を変えて main に送ると、GitHub Actions(`.github/workflows/tag.yml`)がタグ `v<版>` とリリースを自動で作ります(Releases の「Latest」もこれで新しくなります)(`app/patrol/VERSION`・`install.sh` の版とそろっていないときは作りません)。単体版の更新係と Multi Frost Server は、このタグを見て更新します。

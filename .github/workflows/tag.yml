@@ -1,10 +1,12 @@
-# VERSION の版が変わったら、その版のタグ v<版> を自動で作る(Multi Frost Server と単体版の更新は、このタグを見て行う)。
+# VERSION の版が変わったら、その版のタグ v<版> とリリースを自動で作る
+# (Multi Frost Server と単体版の更新はタグを見て行う。GitHub の Releases の「Latest」もこれで新しくなる)。
 # 版の番号が VERSION・app/patrol/VERSION・install.sh でそろっていないときは作らない。
+# タグだけあってリリースが無い版(v1.3.1 など)は、リリースだけ作る。
 name: tag
 on:
   push:
     branches: [main]
-    paths: [VERSION]
+    paths: [VERSION, .github/workflows/tag.yml]
   workflow_dispatch:
 permissions:
   contents: write
@@ -13,7 +15,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: 版をそろえて確かめ、タグを作る
+      - name: 版をそろえて確かめ、タグとリリースを作る
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -e
           ver=$(tr -d ' \n' < VERSION)
@@ -21,8 +25,24 @@ jobs:
           grep -qx "VERSION=$ver" install.sh || { echo "install.sh の VERSION がずれています"; exit 1; }
           tag="v$ver"
           if git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null 2>&1; then
-            echo "$tag は作成済みです"; exit 0
+            echo "$tag のタグは作成済みです"
+          else
+            git tag "$tag" "$GITHUB_SHA"
+            git push origin "refs/tags/$tag"
+            echo "$tag のタグを作りました"
           fi
-          git tag "$tag" "$GITHUB_SHA"
-          git push origin "refs/tags/$tag"
-          echo "$tag を作りました"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "$tag のリリースは作成済みです"; exit 0
+          fi
+          R="https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/main/install.sh"
+          cat > notes.md <<NOTES
+          ## 入れ方・更新のしかた
+          - **単体で入れる**(Debian / Raspberry Pi OS 12 以降・Ubuntu 22.04 以降):\`curl -fsSL $R | sudo bash\`
+          - **単体版の更新**:管理者画面の「更新」タブのボタン(または同じコマンドをもう一度)
+          - **Multi Frost Server に組み込んでいるとき**:Multi が自動で更新します(管理者画面の「更新」タブのボタンでもすぐに更新できます)
+
+          変更の内容は、リポジトリの README とコミットの記録をご覧ください。
+          NOTES
+          sed -i 's/^          //' notes.md
+          gh release create "$tag" --verify-tag --title "Patrol Frost Server $tag" --notes-file notes.md
+          echo "$tag のリリースを作りました"
