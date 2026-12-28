@@ -66,6 +66,9 @@ PER_PATROL = {"local": 8, "cloud": 40}    # 1 回の見回りで AI に聞く最
 BODY_CHARS = {"local": 900, "cloud": 3000}
 TIMEOUT = {"local": 240, "cloud": 40}
 
+# 外への問い合わせには必ず名乗りを付ける(Groq などの入口の Cloudflare は、名乗りのない Python からの問い合わせを 403 で断る)
+UA = {"User-Agent": "patrol-frost-server (+https://github.com/compact-git/patrol-frost-server)"}
+
 _local_lock = threading.Lock()   # Pi の AI は 1 通ずつ(同時に聞くと、全部が遅くなる)
 _usage_lock = threading.Lock()
 _pull = {"model": "", "state": "", "done": 0, "total": 0, "error": "", "at": 0}
@@ -133,7 +136,7 @@ def active_mode(prefs, s=None):
 
 # ================= Pi の AI(Ollama) =================
 def _get(url, timeout=5):
-    with urllib.request.urlopen(url, timeout=timeout) as r:
+    with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=timeout) as r:
         return json.loads(r.read().decode("utf-8", "replace") or "{}")
 
 
@@ -163,7 +166,7 @@ def pull(model):
     def run():
         try:
             req = urllib.request.Request(OLLAMA + "/api/pull", data=json.dumps({"model": model, "stream": True}).encode(),
-                                         headers={"Content-Type": "application/json"}, method="POST")
+                                         headers={"Content-Type": "application/json", **UA}, method="POST")
             with urllib.request.urlopen(req, timeout=3600) as r:
                 for ln in r:
                     try:
@@ -197,7 +200,7 @@ class AIError(Exception):
 
 def _post(url, body, headers, timeout):
     req = urllib.request.Request(url, data=json.dumps(body, ensure_ascii=False).encode("utf-8"),
-                                 headers={"Content-Type": "application/json", **headers}, method="POST")
+                                 headers={"Content-Type": "application/json", **UA, **headers}, method="POST")
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
             return json.loads(r.read().decode("utf-8", "replace") or "{}")
@@ -208,8 +211,10 @@ def _post(url, body, headers, timeout):
             msg = ""
         if e.code == 429:
             raise AIError("回数の上限に達しました(しばらく待つと戻ります)") from None
-        if e.code in (401, 403):
+        if e.code == 401 or (e.code == 403 and re.search(r"api.?key|invalid|unauthori|permission", msg, re.I)):
             raise AIError("API キーが使えません(キーを確かめてください)") from None
+        if e.code == 403:
+            raise AIError(f"AI のサービスに断られました(403。キー以外の理由:地域・アカウントの制限など){msg[:160]}") from None
         raise AIError(f"AI がエラーを返しました({e.code}){msg}") from None
     except (OSError, ValueError) as e:
         raise AIError(f"AI につながりません:{e}") from None
