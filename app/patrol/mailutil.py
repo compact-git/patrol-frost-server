@@ -299,7 +299,8 @@ def rspamd_check(mail, rcpt):
     r = _post(RSPAMD + "/checkv2", mail.raw, _headers(mail, rcpt))
     syms = r.get("symbols") or {}
     top = sorted(((k, v.get("score", 0)) for k, v in syms.items()), key=lambda t: -abs(t[1]))
-    return {"score": round(float(r.get("score", 0.0)), 2), "symbols": [[k, round(s, 2)] for k, s in top[:8] if s]}
+    return {"score": round(float(r.get("score", 0.0)), 2), "symbols": [[k, round(s, 2)] for k, s in top[:8] if s],
+            "names": sorted(syms)}      # 点数が 0 の項目(認証の合格など)も含めた名前(AI に渡す)
 
 
 def rspamd_learn(raw, rcpt, spam):

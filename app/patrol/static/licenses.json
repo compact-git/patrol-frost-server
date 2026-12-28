@@ -58,6 +58,34 @@
    "url": "https://www.iana.org/domains/root/files"
   },
   {
+   "name": "Ollama",
+   "copyright": "Copyright (c) Ollama",
+   "use": "Pi の上の AI(入れたときだけ)",
+   "license": "MIT",
+   "url": "https://ollama.com"
+  },
+  {
+   "name": "Qwen3.5(0.8B / 2B / 4B)",
+   "copyright": "Copyright (c) Alibaba Cloud / Qwen Team",
+   "use": "Pi の上の AI のモデル(管理者が取得したときだけ)",
+   "license": "Apache License 2.0",
+   "url": "https://huggingface.co/Qwen"
+  },
+  {
+   "name": "Google Gemini API",
+   "copyright": "Google LLC",
+   "use": "クラウドの AI(管理者がキーを入れ、利用者が同意したときだけ)",
+   "license": "Google の利用規約(Gemini API 追加利用規約)",
+   "url": "https://ai.google.dev"
+  },
+  {
+   "name": "Groq API",
+   "copyright": "Groq, Inc.",
+   "use": "クラウドの AI(管理者がキーを入れ、利用者が同意したときだけ)",
+   "license": "Groq の利用規約",
+   "url": "https://groq.com"
+  },
+  {
    "name": "Docker / Docker Compose",
    "copyright": "Copyright (c) Docker, Inc.",
    "use": "コンテナの実行(このソフトには含まれません)",
@@ -69,6 +97,7 @@
   "rspamd は判定のときに、インターネットの公開ブラックリスト(Spamhaus などの DNSBL)と、rspamd プロジェクトの公開照合サーバー(fuzzy)に問い合わせます。これらは各提供元の利用条件に従います(多くは、個人や小規模・非商用の利用は無料。商用や大量の問い合わせは有料の契約が必要な場合があります)。",
   "rspamd などが内部で使うライブラリ(LuaJIT・Hyperscan/Vectorscan・ICU など)のライセンスは、コンテナ内の各 Debian パッケージの著作権表示(/usr/share/doc/<パッケージ名>/copyright)に従います。",
   "Gmail・Google は Google LLC の、Microsoft・Outlook は Microsoft Corporation の商標です。このソフトはそれらの会社とは関係ありません。",
+  "クラウドの AI(Gemini・Groq)を選んだ利用者のメール(差出人・件名・本文の先頭)は、各社のサーバーに送られます。無料枠の条件(送った内容の扱い・回数の上限)は各社が決め、変わることがあります。",
   "本ソフトはサポートしません。自己責任でご利用ください。"
  ],
  "mit": "MIT License\n\nCopyright (c) compact\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE.\n"

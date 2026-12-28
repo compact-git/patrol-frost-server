@@ -14,6 +14,8 @@ from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
+import ai
+import aitools
 import engine
 import store
 import updates
@@ -28,6 +30,7 @@ TRUST_PROXY = os.environ.get("PFS_TRUST_PROXY", "") == "1"
 SESSION_SEC = 12 * 3600
 EMAIL_RE = re.compile(r"^[^@\s]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$")
 
+SUM_RUNNING = set()  # 要約を作っているアカウント
 SESS = {}          # token → {"kind": "user"/"admin", "id": .., "exp": ..}
 SESS_LOCK = threading.Lock()
 FAILS = {}         # key → [時刻, ...]
@@ -264,6 +267,10 @@ class H(BaseHTTPRequestHandler):
         if p == "/api/history":
             only = qs.get("all", ["0"])[0] != "1"
             return {"items": store.history(acc["id"], 300, only_acted=only), "protocol": acc["protocol"]}
+        if p == "/api/ai":
+            return self.ai_view(acc)
+        if p == "/api/ai/trial":
+            return aitools.trial_state(acc["id"])
         if p == "/api/folders":
             try:
                 return engine.list_folders(acc["id"]) or {"folders": []}
@@ -368,6 +375,8 @@ class H(BaseHTTPRequestHandler):
             if "enabled" in b:
                 store.x("UPDATE accounts SET enabled=? WHERE id=?", (1 if b["enabled"] else 0, aid))
             return {"ok": True, "account": acc_view(store.account(aid))}
+        if p.startswith("/api/ai/"):
+            return self.ai_post(p, b, acc)
         if p == "/api/rules/save":
             rid = store.save_rule(aid, clean_rule(b.get("rule") or {}, proto))
             return {"ok": True, "id": rid, "rules": store.rules(aid)}
@@ -424,6 +433,76 @@ class H(BaseHTTPRequestHandler):
             store.delete_account(aid)
             drop_sessions("user", aid)
             return {"ok": True}, [self.cookie("pfs_u", "", 0)]
+        raise ApiError(404, "見つかりません")
+
+    # ---- AI(個人用) ----
+    def ai_view(self, acc):
+        s = ai.settings()
+        prefs = store.acc_prefs(acc)
+        av = ai.available(s)
+        loc = ai.local_status() if s["ai_local"] else {}
+        return {"prefs": ai.prefs_of(prefs), "active": ai.active_mode(prefs, s), "available": av,
+                "names": ai.MODE_NAMES, "protocol": acc["protocol"],
+                "cloud": {k: {"name": v["name"], "privacy": v["privacy"]} for k, v in ai.CLOUD.items()},
+                "local": {"ready": bool(loc.get("ready")), "running": bool(loc.get("running")),
+                          "model": s["ai_local_model"], "label": ai.LOCAL_MODELS.get(s["ai_local_model"], {}).get("label", "")},
+                "summary_times": s["ai_summary_times"], "daily": s["ai_cloud_daily"],
+                "summaries": aitools.summaries(acc["id"]), "summary_running": acc["id"] in SUM_RUNNING,
+                "trial": aitools.trial_state(acc["id"]), "weights": {"skip": ai.SKIP_SCORE, "conf": ai.CONF_MIN}}
+
+    def ai_post(self, p, b, acc):
+        aid = acc["id"]
+        if p == "/api/ai/prefs":
+            prefs = store.acc_prefs(acc)
+            s = ai.settings()
+            if "ai_mode" in b:
+                m = b["ai_mode"]
+                if m not in ai.MODES:
+                    raise ApiError(400, "AI の選び方が正しくありません")
+                if m != "off" and not ai.available(s).get(m):
+                    raise ApiError(400, "その AI は、管理者が使えるようにしていません")
+                if ai.is_cloud(m):
+                    if b.get("consent") is True:
+                        prefs["ai_consent"], prefs["ai_consent_mode"] = int(time.time()), m
+                    elif not (prefs.get("ai_consent") and prefs.get("ai_consent_mode") == m):
+                        raise ApiError(400, "クラウドの AI を使うには、メールの中身を送ることへの同意が要ります")
+                else:
+                    prefs["ai_consent"], prefs["ai_consent_mode"] = 0, ""     # クラウドをやめたら、同意も取り消す
+                prefs["ai_mode"] = m
+            for k, lo, hi in (("ai_weight", 0, 30), ("ai_ham_weight", 0, 30)):
+                if k in b:
+                    try:
+                        prefs[k] = max(lo, min(hi, float(b[k])))
+                    except (TypeError, ValueError):
+                        raise ApiError(400, "点数は数字で入れてください")
+            if "summary" in b:
+                prefs["summary"] = bool(b["summary"])
+            if "summary_mail" in b:
+                prefs["summary_mail"] = bool(b["summary_mail"]) and acc["protocol"] == "imap"
+            store.save_prefs(aid, prefs)
+            return {"ok": True, **self.ai_view(store.account(aid))}
+        if p == "/api/ai/trial":
+            try:
+                aitools.start_trial(aid, str(b.get("mode") or ""), b.get("n") or 10)
+            except ValueError as e:
+                raise ApiError(409, str(e))
+            return {"ok": True}
+        if p == "/api/ai/summary-now":
+            if aid in SUM_RUNNING:
+                raise ApiError(409, "いま要約を作っています")
+            if ai.active_mode(store.acc_prefs(acc)) == "off":
+                raise ApiError(409, "AI を使う設定になっていません")
+            SUM_RUNNING.add(aid)
+
+            def run():
+                try:
+                    aitools.make_summary(aid, manual=True)
+                except Exception as e:  # noqa: BLE001
+                    aitools._save_summary(aid, {"error": str(e)[:300], "text": "", "count": 0, "acted": 0, "mode": ""})
+                finally:
+                    SUM_RUNNING.discard(aid)
+            threading.Thread(target=run, daemon=True).start()
+            return {"ok": True}
         raise ApiError(404, "見つかりません")
 
     # ---- ログイン・登録 ----
@@ -539,6 +618,8 @@ class H(BaseHTTPRequestHandler):
                     "updater": updates.ENABLED, "latest": lat, "newer": bool(lat) and updates.vkey(lat) > updates.vkey(VERSION),
                     "profile": os.environ.get("PFS_PROFILE", "standard"), "mem": os.environ.get("PFS_MEM_INFO", ""),
                     "arch": platform.machine()}
+        if p == "/api/admin/ai":
+            return admin_ai_view()
         if p.startswith("/api/admin/update"):
             return updates.state(VERSION, force="force=1" in (urlparse(self.path).query or ""))
         raise ApiError(404, "見つかりません")
@@ -602,9 +683,76 @@ class H(BaseHTTPRequestHandler):
             else:
                 raise ApiError(400, "操作が正しくありません")
             return {"ok": True}
+        if p == "/api/admin/ai":
+            s = ai.settings()
+            for k in ("ai_local", "ai_gemini", "ai_groq"):
+                if k in b:
+                    store.set_setting(k, bool(b[k]))
+            if "ai_local_model" in b:
+                if b["ai_local_model"] not in ai.LOCAL_MODELS:
+                    raise ApiError(400, "そのモデルは選べません")
+                store.set_setting("ai_local_model", b["ai_local_model"])
+            for name in ("gemini", "groq"):
+                k = f"ai_{name}_key"
+                if b.get(k + "_clear"):
+                    store.set_setting(k, "")
+                elif str(b.get(k) or "").strip():
+                    v = str(b[k]).strip()
+                    if len(v) > 300 or not re.match(r"^[A-Za-z0-9_\-.]+$", v):
+                        raise ApiError(400, "API キーの形が正しくありません")
+                    store.set_setting(k, store.enc(v))
+                mk = f"ai_{name}_model"
+                if mk in b:
+                    v = str(b[mk] or "").strip() or ai.CLOUD[name]["model"]
+                    if len(v) > 100 or not re.match(r"^[A-Za-z0-9_\-./:]+$", v):
+                        raise ApiError(400, "モデルの名前が正しくありません")
+                    store.set_setting(mk, v)
+            if "ai_cloud_daily" in b:
+                try:
+                    store.set_setting("ai_cloud_daily", max(10, min(5000, int(b["ai_cloud_daily"]))))
+                except (TypeError, ValueError):
+                    raise ApiError(400, "数字で入れてください")
+            if "ai_summary_times" in b:
+                ts = [t.strip() for t in re.split(r"[,、\s]+", str(b["ai_summary_times"] or "")) if t.strip()]
+                for t in ts:
+                    if not re.match(r"^([01]?\d|2[0-3]):[0-5]\d$", t):
+                        raise ApiError(400, f"時刻の書き方が正しくありません:{t}(例 7:00,18:00)")
+                if len(ts) > 6:
+                    raise ApiError(400, "要約の時刻は 6 つまでです")
+                store.set_setting("ai_summary_times", ",".join(ts))
+            _ = s
+            return {"ok": True, **admin_ai_view()}
+        if p == "/api/admin/dnsbl-test":
+            return dnsbl_test()
+        if p == "/api/admin/ai/pull":
+            try:
+                ai.pull(str(b.get("model") or ""))
+            except ValueError as e:
+                raise ApiError(409, str(e))
+            return {"ok": True}
+        if p == "/api/admin/ai/delete-model":
+            m = str(b.get("model") or "")
+            if m not in ai.LOCAL_MODELS:
+                raise ApiError(400, "そのモデルは選べません")
+            try:
+                ai.delete_model(m)
+            except OSError as e:
+                raise ApiError(502, f"消せませんでした:{e}")
+            return {"ok": True, **admin_ai_view()}
+        if p == "/api/admin/ai/test":
+            mode = str(b.get("mode") or "")
+            if mode not in ("local", "gemini", "groq"):
+                raise ApiError(400, "AI の選び方が正しくありません")
+            if mode != "local" and not ai.key_of(mode):
+                raise ApiError(409, "API キーが設定されていません")
+            try:
+                v = ai.judge(sample_mail(), [["R_SPF_FAIL", 1]], mode)
+            except ai.AIError as e:
+                raise ApiError(502, str(e))
+            return {"ok": True, "result": v}
         if p == "/api/admin/update":
             try:
-                updates.request(str(b.get("tag") or "latest"))
+                updates.request(str(b.get("tag") or "latest"), True if b.get("ai") is True else None)
             except ValueError as e:
                 raise ApiError(409, str(e))
             return {"ok": True}
@@ -619,6 +767,51 @@ class H(BaseHTTPRequestHandler):
             store.set_setting("admin_pw", store.pw_hash(new))
             return {"ok": True}
         raise ApiError(404, "見つかりません")
+
+
+def admin_ai_view():
+    s = ai.settings()
+    out = {k: v for k, v in s.items() if not k.endswith("_key")}
+    out.update(has_gemini_key=bool(ai.key_of("gemini", s)), has_groq_key=bool(ai.key_of("groq", s)),
+               local=ai.local_status(), models=ai.LOCAL_MODELS, cloud=ai.CLOUD, hint=ai.AI_HINT,
+               users={m: (store.q1("SELECT COUNT(*) AS n FROM accounts WHERE json_extract(prefs,'$.ai_mode')=?", (m,)) or {}).get("n", 0)
+                      for m in ("local", "gemini", "groq")},
+               summary_users=(store.q1("SELECT COUNT(*) AS n FROM accounts WHERE json_extract(prefs,'$.summary')=1") or {}).get("n", 0))
+    return out
+
+
+def dnsbl_test():
+    """ブラックリスト(DNSBL)の問い合わせが外に届いているか。Spamhaus の試験用ドメイン dbltest.com を本文に入れて判定させる。"""
+    from mailutil import Mail, rspamd_check
+    raw = (b"From: test <test@example.com>\r\nTo: you@example.com\r\nSubject: dnsbl test\r\nMessage-ID: <dnsbl-test@patrol>\r\n"
+           b"Content-Type: text/plain\r\n\r\nhttp://dbltest.com/ http://test.uribl.com/\r\n")
+    try:
+        r = rspamd_check(Mail(raw), "you@example.com")
+    except Exception as e:  # noqa: BLE001
+        raise ApiError(502, f"判定エンジンに問い合わせできません:{e}")
+    names = r.get("names", [])
+    hit = [n for n in names if re.search(r"DBL|URIBL|SURBL|RBL|SPAMHAUS", n)]
+    blocked = [n for n in hit if "BLOCKED" in n or "OPENRESOLVER" in n]
+    if blocked:
+        state, msg = "blocked", ("ブラックリストの提供元に断られています(" + ", ".join(blocked) + ")。"
+                                 "公開 DNS(8.8.8.8 など)を経由すると断られます。.env の PFS_DNS_FORWARD を空にして、Pi から直接問い合わせてください。")
+    elif any(n.startswith("DBL") or "URIBL" in n for n in hit):
+        state, msg = "ok", "ブラックリストの問い合わせは届いています(試験用のドメインが「載っている」と判定されました)。"
+    else:
+        state, msg = "none", ("ブラックリストの答えが返ってきません。判定用の DNS から外へ問い合わせできていない可能性があります"
+                              "(家の回線で 53 番が止められているときは、.env の PFS_DNS_FORWARD にルーターの IP を入れてください)。")
+    return {"state": state, "message": msg, "symbols": hit}
+
+
+def sample_mail():
+    """「AI を確かめる」用の見本(よくあるフィッシング)。"""
+    from mailutil import Mail
+    raw = ("From: =?UTF-8?B?" + __import__("base64").b64encode("Amazon.co.jp".encode()).decode() + "?= <info@amaz0n-security-jp.com>\r\n"
+           "To: you@example.com\r\nSubject: =?UTF-8?B?" + __import__("base64").b64encode("【重要】アカウントが一時停止されました".encode()).decode() + "?=\r\n"
+           "Content-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 8bit\r\n\r\n"
+           "お客様のアカウントに不正なアクセスが検出されたため、ご利用を一時停止しました。24時間以内に下記より本人確認を行わない場合、"
+           "アカウントは永久に停止されます。\r\nhttps://amaz0n-security-jp.com/login/verify\r\n").encode("utf-8")
+    return Mail(raw)
 
 
 def serve(host, port):

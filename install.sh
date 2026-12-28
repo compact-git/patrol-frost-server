@@ -4,6 +4,7 @@
 #   オプション: --tag vX.Y.Z(入れる版。タグがまだ無いときは main の最新を入れる) --port 8585(画面のポート)
 #               --dir /opt/patrol-frost-server(置き場所) --profile standard|lite(メモリの上限。ふつうは自動)
 #               --force(メモリが少ない機種でも入れる) --no-updater(管理者画面からの更新を使わない)
+#               --ai(Pi の上の AI を入れる。迷惑メールの判定と要約に使う) --no-ai(Pi の上の AI を外す)
 #               --uninstall(取り外す。データフォルダは残す)
 # 対応: 64bit(arm64・x86_64)と、32bit の ARM(armv7l / armhf。Pi 2 以降の 32bit 版 Raspberry Pi OS。動作未確認)
 #       OS は Debian / Raspberry Pi OS 12(bookworm)以降、Ubuntu 22.04 以降
@@ -11,7 +12,7 @@
 # Copyright (c) compact — MIT License
 set -euo pipefail
 
-VERSION=1.2.1
+VERSION=1.3.0
 REPO=compact-git/patrol-frost-server
 TAG="v$VERSION"
 PORT=""
@@ -20,6 +21,7 @@ PROFILE=""
 FORCE=0
 UPDATER=1
 UNINSTALL=0
+AI=""
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -30,6 +32,8 @@ while [ $# -gt 0 ]; do
     --force) FORCE=1; shift ;;
     --no-updater) UPDATER=0; shift ;;
     --uninstall) UNINSTALL=1; shift ;;
+    --ai) AI=on; shift ;;
+    --no-ai) AI=off; shift ;;
     *) echo "知らないオプションです: $1" >&2; exit 2 ;;
   esac
 done
@@ -157,6 +161,18 @@ if [ -n "$PROFILE" ] || ! grep -qE '^PFS_PROFILE=' .env || [ "${FIRST:-0}" = 1 ]
     set_env PFS_APP_MEM 256m; set_env PFS_FILTER_MEM 640m; set_env PFS_VALKEY_MEM 192mb
   fi
 fi
+# Pi の上の AI(--ai / --no-ai を付けたときだけ変える。付けないときは前のまま)
+if [ "$AI" = on ]; then
+  if [ "${MEM_MB:-0}" -lt 3000 ] && [ "$FORCE" != 1 ]; then
+    die "Pi の上の AI には、メモリが 4GB 以上要ります(この機種は ${MEM_MB}MB)。クラウドの AI(Gemini・Groq)なら、管理者画面の「AI」から使えます"
+  fi
+  [ "$(uname -m)" = armv7l ] && die "Pi の上の AI は 64bit の OS だけで使えます"
+  set_env COMPOSE_PROFILES ai
+  if [ "${MEM_MB:-0}" -ge 7000 ]; then set_env PFS_AI_MEM 5g; else set_env PFS_AI_MEM 3g; fi
+  mkdir -p data/ai
+elif [ "$AI" = off ]; then
+  set_env COMPOSE_PROFILES ""
+fi
 say "メモリの設定: $(grep -E '^PFS_PROFILE=' .env | cut -d= -f2)(見回り $(grep -E '^PFS_APP_MEM=' .env | cut -d= -f2) / 判定エンジン $(grep -E '^PFS_FILTER_MEM=' .env | cut -d= -f2))"
 PORT=$(grep -E '^PFS_PORT=' .env | cut -d= -f2)
 PORT=${PORT:-8585}
@@ -203,6 +219,12 @@ fi
 
 # ---- 起動 ----
 say "コンテナを作って起動します(はじめては数分かかります)"
+if grep -qE '^COMPOSE_PROFILES=.*\bai\b' .env; then
+  say "Pi の上の AI も入れます(はじめは数分〜十数分。モデルは、あとで管理者画面の「AI」から取得します)"
+else
+  # AI を外したときは、動いている AI のコンテナを止めて消す(取得したモデルは data/ai に残る)
+  COMPOSE_PROFILES=ai "${COMPOSE[@]}" rm -sf ai >/dev/null 2>&1 || true
+fi
 "${COMPOSE[@]}" up -d --build --remove-orphans
 
 IP=$(hostname -I 2>/dev/null | awk '{print $1}')

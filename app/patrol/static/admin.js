@@ -44,13 +44,13 @@ async function load() {
   render();
 }
 
-const ATABS = [["overview", "状況"], ["users", "登録アカウント"], ["settings", "設定"], ["update", "更新"], ["about", "このソフトについて"]];
+const ATABS = [["overview", "状況"], ["users", "登録アカウント"], ["settings", "設定"], ["ai", "AI"], ["update", "更新"], ["about", "このソフトについて"]];
 let UPTIMER = 0;
 function render() {
   $("#app").innerHTML = `<div class="tabs">${ATABS.map(([k, n]) => `<button data-t="${k}" class="${ATAB === k ? "on" : ""}">${n}</button>`).join("")}</div><div id="pane"></div>`;
   $$(".tabs button").forEach((b) => (b.onclick = () => { ATAB = b.dataset.t; render(); }));
   clearTimeout(UPTIMER);
-  ({ overview, users, settings, update, about })[ATAB]();
+  ({ overview, users, settings, ai: aiPane, update, about })[ATAB]();
 }
 
 function overview() {
@@ -69,7 +69,8 @@ function overview() {
     ${OV.newer ? `<div class="tip"><b>新しい版(${esc(OV.latest)})があります。</b>${OV.updater ? "「更新」タブから更新できます。" : ""}</div>` : ""}
     ${f.ok ? "" : `<div class="tip ng">判定エンジンに問い合わせできません(${esc(f.error || "")})。filter コンテナが起動中か確かめてください。起動直後は 1 分ほどかかります。止まっているあいだも見回りは続き、許可・拒否リストと、点数を使わないルールだけが働きます。</div>`}
     ${OV.profile === "lite" ? `<div class="tip warn"><b>メモリ節約モードで動いています</b>(32bit の OS か、メモリが 1.5GB 未満の機種のため、導入時に自動で選びました)。判定エンジンが使えるメモリが少ないので、登録アカウントは 10 個くらいまで、見回りの間隔は 3 分以上を目安にしてください(「設定」の「見回りの間隔の下限」で決められます)。32bit の OS(armhf)では、迷惑メールの判定が 64bit より遅くなります。</div>` : ""}
-    <div class="actions"><button id="rl">表示を更新</button></div>
+    <div class="actions"><button id="rl">表示を更新</button>${f.ok ? '<button id="dnsbl">ブラックリストの問い合わせを確かめる</button>' : ""}</div>
+    <div id="dnsblres"></div>
   </div>
   <div class="card">
     <h2>このサーバーのしくみ</h2>
@@ -78,6 +79,12 @@ function overview() {
     <div class="tip"><b>使うポート</b>:画面の <span class="mono">8585</span> 番(TCP)だけです。判定エンジンの部品(rspamd・DNS・学習データ)は Docker の内部だけで動き、Pi のポートは使いません(Pi-hole の 53 番などとはぶつかりません)。</div>
   </div>`;
   $("#rl").onclick = load;
+  const d = $("#dnsbl");
+  if (d) d.onclick = async () => {
+    $("#dnsblres").innerHTML = '<p class="muted">確かめています…</p>';
+    try { const r = await api("/api/admin/dnsbl-test", {}); $("#dnsblres").innerHTML = `<div class="tip ${r.state === "ok" ? "" : "warn"}">${esc(r.message)}${r.symbols.length ? `<div class="sub">${esc(r.symbols.join(", "))}</div>` : ""}</div>`; }
+    catch (e) { $("#dnsblres").innerHTML = `<div class="tip ng">${esc(e.message)}</div>`; }
+  };
 }
 
 function users() {
@@ -182,6 +189,90 @@ async function update(force = false) {
   const chk = $("#upchk");
   if (chk) chk.onclick = () => update(true);
   if (busy) UPTIMER = setTimeout(() => ATAB === "update" && update(), 4000);
+}
+
+// ---- AI ----
+let AIX = null;
+const mb = (n) => (n / 1024 / 1024 / 1024).toFixed(1) + "GB";
+async function aiPane() {
+  try { AIX = await api("/api/admin/ai"); } catch (e) { $("#pane").innerHTML = `<div class="card"><p class="tip ng">${esc(e.message)}</p></div>`; return; }
+  const a = AIX, L = a.local, pl = L.pull || {};
+  const memGB = L.mem_mb ? (L.mem_mb / 1024).toFixed(1) : "?";
+  const install = a.hint === "multi"
+    ? `<div class="tip warn"><b>Pi の AI はまだ入っていません。</b>Multi Frost Server の管理画面の「迷惑メール監視」カードで、<b>「Pi の AI」</b>を ON にしてください(AI の部品を入れて、この画面に戻ると使えます)。</div>`
+    : OV.updater ? `<div class="tip warn"><b>Pi の AI はまだ入っていません。</b>下のボタンで入れられます(数分かかります。そのあいだ見回りと画面が止まります)。<div class="actions"><button id="aiinst" class="primary">Pi の AI を入れる</button></div></div>`
+    : `<div class="tip warn"><b>Pi の AI はまだ入っていません。</b>Pi で次のコマンドを 1 回実行すると入ります。<div class="mono" style="margin-top:6px;word-break:break-all">curl -fsSL https://raw.githubusercontent.com/compact-git/patrol-frost-server/main/install.sh | sudo bash -s -- --ai</div></div>`;
+  const modelRows = Object.entries(a.models).map(([k, m]) => {
+    const have = L.models.includes(k), short = L.mem_mb && L.mem_mb < m.min_mb;
+    return `<label><input type="radio" name="lm" value="${k}" ${a.ai_local_model === k ? "checked" : ""}>${esc(m.label)} <span class="sub">${esc(m.size)}${have ? " ・ 取得済み" : ""}${short ? " ・ この Pi にはメモリが足りません" : ""}</span><small>${esc(m.note)}</small></label>`;
+  }).join("");
+  const cloud = (k) => {
+    const c = a.cloud[k], on = a["ai_" + k], has = a["has_" + k + "_key"];
+    return `<div class="card"><h2>${esc(c.name)}(クラウド・無料枠)</h2>
+      <label class="switch"><input type="checkbox" id="${k}on" ${on ? "checked" : ""}>利用者が選べるようにする</label>
+      <div class="tip warn"><b>プライバシー</b>:利用者が選ぶと、その人のメールの中身(差出人・件名・本文の先頭)が ${esc(c.name)} に送られます。${esc(c.privacy)}利用者は、画面で同意してから使います。</div>
+      <label>API キー ${has ? '<span class="badge ok">設定済み</span>' : '<span class="badge warn">未設定</span>'}</label>
+      <input type="password" id="${k}key" placeholder="${has ? "変えるときだけ入れる" : "API キーを貼り付け"}" autocomplete="off">
+      <p class="muted" style="font-size:13px;margin-top:4px">キーの作り方:<a href="${esc(c.key_url)}" target="_blank" rel="noopener">${esc(c.key_url)}</a> を開き、ログインして「API キーを作成」を押し、出てきた文字列をここに貼り付けます(無料。支払いの登録はしないでください。登録すると無料枠ではなくなります)。キーは暗号化して保存し、画面には出しません。</p>
+      <details><summary style="font-size:13px">くわしい設定</summary><label>モデル</label><input type="text" id="${k}model" value="${esc(a["ai_" + k + "_model"])}"><p class="muted" style="font-size:13px">ふつうは変えません(既定 ${esc(c.model)})。</p></details>
+      <div class="actions"><button id="${k}save" class="primary">保存</button>${has ? `<button id="${k}test">AI を確かめる</button><button id="${k}clr" class="danger">キーを消す</button>` : ""}</div>
+      <div id="${k}res"></div></div>`;
+  };
+  $("#pane").innerHTML = `<div class="card">
+    <h2>AI で迷惑メールを見分ける</h2>
+    <p class="lead">今の判定(点数)は、日本語の文面を読めないため、銀行や通販を名乗るフィッシングを見逃しがちです。AI(言語モデル)に文面を読ませて、<b>迷惑メールなら点数を足し、ふつうのメールなら点数を引きます</b>。許可リスト → 拒否リスト → ルール → 点数、の流れはそのままです。</p>
+    <div class="tip"><b>選べる AI</b>(利用者が自分の画面で選びます。ここでは、どれを選べるようにするかを決めます)
+      <ul><li><b>Pi の上の AI</b>:無料で、メールを外に出しません。そのかわり遅く(Pi 5 で 1 通 20〜60 秒)、使っているあいだメモリを 2〜4GB 使います。</li>
+      <li><b>クラウドの AI(Gemini・Groq の無料枠)</b>:速くて賢いが、メールの中身が外の会社に送られます。利用者ごとの同意が要ります。</li></ul>
+      今使っている人:Pi の AI ${a.users.local} 人・Gemini ${a.users.gemini} 人・Groq ${a.users.groq} 人 ・ 要約 ${a.summary_users} 人</div>
+  </div>
+  <div class="card">
+    <h2>Pi の上の AI ${L.running ? '<span class="badge ok">動作中</span>' : '<span class="badge warn">入っていません</span>'}</h2>
+    ${L.running ? `<p class="lead">Ollama ${esc(L.version)} ・ この Pi のメモリ ${memGB}GB</p>
+      <label class="switch"><input type="checkbox" id="lon" ${a.ai_local ? "checked" : ""}>利用者が選べるようにする</label>
+      <h3>モデル</h3><div class="choice">${modelRows}</div>
+      ${pl.state === "running" ? `<div class="tip warn"><b>${esc(pl.model)} を取得しています</b> ${pl.total ? `${mb(pl.done)} / ${mb(pl.total)}(${Math.floor(pl.done / pl.total * 100)}%)` : ""}</div>`
+        : pl.state === "failed" ? `<div class="tip ng">取得に失敗しました:${esc(pl.error)}</div>` : ""}
+      ${L.ready ? '<div class="tip">選んだモデルは取得済みです。</div>' : '<div class="tip warn">選んだモデルがまだありません。「モデルを取得」を押してください(インターネットから数 GB を取ります)。</div>'}
+      <div class="actions"><button class="primary" id="lsave">保存</button><button id="lpull" ${pl.state === "running" ? "disabled" : ""}>モデルを取得</button>${L.ready ? '<button id="ltest">AI を確かめる</button>' : ""}</div>
+      <div id="localres"></div>
+      <p class="muted" style="font-size:13px">モデルはどれも Apache-2.0 ライセンスです(Qwen3.5、Alibaba Cloud)。使っていないときはメモリから外れます(最後に使ってから 10 分)。</p>`
+    : install}
+  </div>
+  ${cloud("gemini")}${cloud("groq")}
+  <div class="card"><h2>共通の設定</h2>
+    <div class="row"><div><label>クラウドに送る通数の上限(1 人 1 日)</label><input type="number" id="daily" value="${a.ai_cloud_daily}" min="10" max="5000"></div>
+    <div><label>要約を作る時刻(カンマで区切る)</label><input type="text" id="stimes" value="${esc(a.ai_summary_times)}" placeholder="7:00,18:00"></div></div>
+    <p class="muted" style="font-size:13px">無料枠は 1 日あたりの回数に上限があります。上限を超えた分は、AI を使わずに点数だけで判定します。</p>
+    <div class="actions"><button class="primary" id="csave">保存</button></div></div>`;
+  const save = async (body, msg = "保存しました") => { try { AIX = await api("/api/admin/ai", body); toast(msg); aiPane(); } catch (e) { toast(e.message, true); } };
+  const test = async (mode, out) => {
+    $(out).innerHTML = '<p class="muted">確かめています…(Pi の AI は 1 分ほどかかることがあります)</p>';
+    try {
+      const r = (await api("/api/admin/ai/test", { mode })).result;
+      $(out).innerHTML = `<div class="tip ${r.verdict === "spam" ? "" : "warn"}"><b>見本のフィッシングメールを判定させました</b>:${r.verdict === "spam" ? "迷惑メール" : "ふつうのメール"}(自信 ${r.confidence}%)・${esc(r.reason)} ・ ${r.sec} 秒${r.verdict === "spam" ? "" : "<br>見本を見抜けませんでした。モデルを大きくするか、ほかの AI も試してください。"}</div>`;
+    } catch (e) { $(out).innerHTML = `<div class="tip ng">${esc(e.message)}</div>`; }
+  };
+  const ins = $("#aiinst");
+  if (ins) ins.onclick = async () => {
+    if (!confirm("Pi の AI(Ollama)を入れます。数分間、見回りと画面が止まります。よろしいですか?")) return;
+    try { await api("/api/admin/update", { tag: "v" + OV.version, ai: true }); toast("受け付けました。「更新」タブで進み具合が見られます"); ATAB = "update"; render(); } catch (e) { toast(e.message, true); }
+  };
+  if (L.running) {
+    $("#lsave").onclick = () => save({ ai_local: $("#lon").checked, ai_local_model: $("input[name=lm]:checked").value });
+    $("#lpull").onclick = async () => {
+      const m = $("input[name=lm]:checked").value;
+      try { await api("/api/admin/ai", { ai_local_model: m }); await api("/api/admin/ai/pull", { model: m }); toast("取得を始めました"); aiPane(); } catch (e) { toast(e.message, true); }
+    };
+    const lt = $("#ltest"); if (lt) lt.onclick = () => test("local", "#localres");
+    if (pl.state === "running") UPTIMER = setTimeout(() => ATAB === "ai" && aiPane(), 3000);
+  }
+  for (const k of ["gemini", "groq"]) {
+    $(`#${k}save`).onclick = () => save({ ["ai_" + k]: $(`#${k}on`).checked, ["ai_" + k + "_key"]: $(`#${k}key`).value, ["ai_" + k + "_model"]: $(`#${k}model`).value });
+    const t = $(`#${k}test`); if (t) t.onclick = () => test(k, `#${k}res`);
+    const c = $(`#${k}clr`); if (c) c.onclick = () => confirm("API キーを消しますか?このサービスを選んでいる利用者は、AI を使わない判定に戻ります。") && save({ ["ai_" + k + "_key_clear"]: true, ["ai_" + k]: false }, "キーを消しました");
+  }
+  $("#csave").onclick = () => save({ ai_cloud_daily: +$("#daily").value, ai_summary_times: $("#stimes").value });
 }
 
 function about() {

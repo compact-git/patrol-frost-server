@@ -24,6 +24,7 @@ const SYM = {
   SURBL_BLOCKED: "本文の URL がブラックリストに載っている", PHISHING: "フィッシング(偽サイトへの誘導)の疑い",
   FUZZY_DENIED: "よく出回っている迷惑メールとよく似ている", MIME_HTML_ONLY: "HTML だけで本文の文字が無い",
   HFILTER_HOSTNAME_UNKNOWN: "送信元のホスト名が分からない", MISSING_MID: "Message-ID が無い", MISSING_DATE: "日付が無い",
+  AI_SPAM: "AI が迷惑メールと判断", AI_HAM: "AI がふつうのメールと判断",
   FROM_NEQ_ENVFROM: "差出人と返送先が違う", SUBJ_ALL_CAPS: "件名が大文字ばかり", R_SUSPICIOUS_URL: "あやしい URL",
 };
 
@@ -209,12 +210,13 @@ function registerView(email, password, r) {
 }
 
 // ================= メイン =================
-const TABS = [["status", "状況"], ["spam", "迷惑メールの判定"], ["rules", "自分のルール"], ["lists", "許可・拒否リスト"], ["history", "履歴"], ["account", "アカウント設定"]];
+const TABS = [["status", "状況"], ["spam", "迷惑メールの判定"], ["ai", "AI"], ["rules", "自分のルール"], ["lists", "許可・拒否リスト"], ["history", "履歴"], ["account", "アカウント設定"]];
 
 function render() {
   $("#app").innerHTML = `<div class="tabs">${TABS.map(([k, n]) => `<button data-t="${k}" class="${TAB === k ? "on" : ""}">${n}</button>`).join("")}</div><div id="pane"></div>`;
   $$(".tabs button").forEach((b) => (b.onclick = () => { TAB = b.dataset.t; render(); }));
-  ({ status: paneStatus, spam: paneSpam, rules: paneRules, lists: paneLists, history: paneHistory, account: paneAccount })[TAB]();
+  clearTimeout(AITIMER);
+  ({ status: paneStatus, spam: paneSpam, ai: paneAI, rules: paneRules, lists: paneLists, history: paneHistory, account: paneAccount })[TAB]();
 }
 
 async function savePrefs(patch, msg = "保存しました") {
@@ -473,6 +475,7 @@ async function paneHistory() {
     <td><div class="subj">${esc(h.subject || "(件名なし)")} ${kindBadge(h)}${h.learned ? ` <span class="badge">${h.learned === "spam" ? "迷惑メールとして学習済み" : "ふつうのメールとして学習済み"}</span>` : ""}</div>
       <div class="sub">${esc(h.from_name ? `${h.from_name} <${h.from}>` : h.from)}${h.reason ? ` ・ ${esc(h.reason)}` : ""}${h.partial ? " ・ 大きいメールのため先頭だけ調べました" : ""}</div>
       ${h.err ? `<div class="sub" style="color:var(--ng)">${esc(h.err)}</div>` : ""}
+      ${aiLine(h.ai)}
       ${h.symbols && h.symbols.length ? `<details><summary style="font-size:12px">点数の内訳</summary><div class="sub">${h.symbols.map(([s, v]) => `${esc(SYM[s] || s)}(${v > 0 ? "+" : ""}${v})`).join("<br>")}</div></details>` : ""}
       <div class="btns">
         ${canNot ? '<button class="small" data-o="not_spam">迷惑メールではない</button>' : ""}
@@ -494,6 +497,110 @@ async function paneHistory() {
       try { const x = await api("/api/history/list", { id, list: b.dataset.l, scope: dom ? "domain" : "address" }); ME.account = x.account; toast(`「${x.value}」を${b.dataset.l === "allow" ? "許可" : "拒否"}リストに入れました${dom ? "(このドメインのすべての差出人)" : ""}`); } catch (e) { toast(e.message, true); }
     }));
   });
+}
+
+// ---- AI ----
+let AI = null, AITIMER = 0;
+function aiLine(v) {
+  if (!v) return "";
+  if (v.error) return `<div class="sub" style="color:var(--warn,#b77)">AI:${esc(v.error)}</div>`;
+  if (v.skipped) return `<div class="sub">AI:${esc(v.skipped)}</div>`;
+  return `<div class="sub">AI:<b>${v.verdict === "spam" ? "迷惑メール" : "ふつう"}</b>(自信 ${v.confidence}%)${v.reason ? ` ・ ${esc(v.reason)}` : ""}</div>`;
+}
+async function paneAI() {
+  try { AI = await api("/api/ai"); } catch (e) { $("#pane").innerHTML = `<div class="card"><p class="tip ng">${esc(e.message)}</p></div>`; return; }
+  const a = AI, p = a.prefs, imap = a.protocol === "imap";
+  const anyAI = a.available.local || a.available.gemini || a.available.groq;
+  const opt = (k, desc) => {
+    const ok = a.available[k];
+    return `<label><input type="radio" name="aim" value="${k}" ${p.ai_mode === k ? "checked" : ""} ${ok ? "" : "disabled"}>${esc(a.names[k])}${ok ? "" : "(管理者が使えるようにしていません)"}<small>${desc}</small></label>`;
+  };
+  const tr = a.trial || {}, running = tr.state === "running";
+  $("#pane").innerHTML = `
+  <div class="card">
+    <h2>AI で迷惑メールを見分ける ${a.active !== "off" ? '<span class="badge ok">使っています</span>' : '<span class="badge">使っていません</span>'}</h2>
+    <p class="lead">点数の判定は日本語の文面を読めないため、銀行・通販・宅配などを名乗るフィッシングを見逃しがちです。AI に文面を読ませて、<b>迷惑メールなら ${p.ai_weight} 点を足し、ふつうのメールなら ${p.ai_ham_weight} 点を引きます</b>。最後の判断(許可リスト → 拒否リスト → ルール → 点数)は今までどおりです。</p>
+    ${anyAI ? "" : '<div class="tip warn">このサーバーでは、まだ AI が使えるようになっていません。使いたいときは、管理者に頼んでください。</div>'}
+    <div class="choice">
+      ${opt("off", "今までどおり、点数だけで判定します。")}
+      ${opt("local", `このサーバー(Pi)の上の AI。メールを外に出しません。そのかわり 1 通に 20〜60 秒ほどかかり、1 回の見回りで AI に聞くのは ${imap ? 8 : 3} 通までです(残りは点数だけで判定)。${a.local.ready ? "" : a.available.local ? "<br><b>管理者がまだモデルを取得していません。</b>" : ""}`)}
+      ${opt("gemini", "Google の AI。速くて賢いが、メールの中身が Google に送られます。")}
+      ${opt("groq", "Groq の AI。速くて賢いが、メールの中身が Groq に送られます。")}
+    </div>
+    <div id="consent" class="hidden"></div>
+    <details><summary style="font-size:13px">点数の足し引き</summary>
+      <div class="row"><div><label>AI が「迷惑メール」と言ったときに足す点数</label><input type="number" step="0.5" id="aw" value="${p.ai_weight}"></div>
+      <div><label>AI が「ふつう」と言ったときに引く点数</label><input type="number" step="0.5" id="ahw" value="${p.ai_ham_weight}"></div></div>
+      <p class="muted" style="font-size:13px">AI の自信が ${a.weights.conf}% より低い答えは使いません。点数が ${a.weights.skip} 点以上のメール、許可・拒否リストに当たったメール、あなたが「ふつうのメール」と教えた差出人のメールは、AI に聞きません。</p></details>
+    <div class="tip"><b>AI に渡すもの</b>:差出人・件名・送信元の確認の結果・本文の URL のドメイン・本文の先頭と、あなたが履歴で「迷惑メール」「ふつうのメール」と教えたメールの差出人と件名(数通。あなたの基準を AI に伝えるため)。AI の理由は履歴に出ます。AI も間違えるので、はじめは「迷惑メールの判定」の動作を「記録だけ」や「[spam] フラグ」にして様子を見るのがおすすめです。</div>
+    <div class="actions"><button class="primary" id="aisave">保存</button></div>
+  </div>
+  <div class="card">
+    <h2>試す(今の判定と AI を比べる)</h2>
+    <p class="lead">最近のメールを${imap ? "受信箱と迷惑メールフォルダから" : "サーバーから"}読んで、<b>点数だけの判定</b>と<b>AI の判定</b>を並べます。メールには何もしません(移動・印・学習・履歴なし)。</p>
+    <div class="row">
+      <div><label>使う AI</label><select id="trm">${["local", "gemini", "groq"].filter((k) => a.available[k]).map((k) => `<option value="${k}" ${p.ai_mode === k ? "selected" : ""}>${esc(a.names[k])}</option>`).join("") || '<option value="">(使える AI がありません)</option>'}</select></div>
+      <div><label>${imap ? "フォルダごとに読む通数" : "読む通数"}</label><select id="trn"><option>10</option><option>20</option><option>30</option></select></div>
+    </div>
+    <p class="muted" style="font-size:13px">Pi の上の AI は 1 通 20〜60 秒かかります(10 通 ×2 フォルダで 10〜20 分)。クラウドの AI は、同意したサービスだけ試せます。</p>
+    <div class="actions"><button id="trgo" ${running || !anyAI ? "disabled" : ""}>試す</button></div>
+    <div id="trout">${trialHtml(tr)}</div>
+  </div>
+  <div class="card">
+    <h2>毎日のメールの要約</h2>
+    <p class="lead">${esc(a.summary_times.replace(/,/g, "・"))} に、前回からの<b>ふつうのメール</b>を AI がまとめます(迷惑メールとして処理したものは件数だけ)。この画面の下に出ます。</p>
+    <label class="switch"><input type="checkbox" id="sum" ${p.summary ? "checked" : ""}>毎日の要約を作る(上で AI を選んでいるときだけ)</label>
+    <label class="switch"><input type="checkbox" id="summ" ${p.summary_mail ? "checked" : ""} ${imap ? "" : "disabled"}>要約をメールでも届ける(受信箱に「【メールの要約】」として入れます)${imap ? "" : "<span class='lockmsg'>IMAP 専用</span>"}</label>
+    <div class="actions"><button class="primary" id="sumsave">保存</button><button id="sumnow" ${a.active === "off" || a.summary_running ? "disabled" : ""}>${a.summary_running ? "要約を作っています…" : "今すぐ要約を作る"}</button></div>
+    ${a.summaries.length ? a.summaries.map((x) => `<div class="tip ${x.error ? "ng" : ""}"><b>${fmtTime(x.ts)}</b>${x.error ? ` 作れませんでした:${esc(x.error)}` : ` ・ 新しいメール ${x.count} 通${x.acted ? `・迷惑メール ${x.acted} 通` : ""}${x.mailed ? " ・ 受信箱にも入れました" : ""}${x.mail_error ? ` ・ 受信箱に入れられませんでした(${esc(x.mail_error)})` : ""}
+      <div style="white-space:pre-wrap;margin-top:6px">${esc(x.text)}</div>`}</div>`).join("") : '<p class="muted">まだ要約はありません。</p>'}
+    <p class="muted" style="font-size:13px">AI のまとめには間違いがあることがあります。大事なメールは元のメールで確かめてください。</p>
+  </div>`;
+  const showConsent = () => {
+    const m = $("input[name=aim]:checked").value, c = a.cloud[m];
+    const need = c && !(p.ai_consent && p.ai_consent_mode === m);
+    $("#consent").classList.toggle("hidden", !need);
+    if (need) $("#consent").innerHTML = `<div class="tip warn"><b>${esc(c.name)} にメールの中身を送ることへの同意</b><br>このサービスを選ぶと、見回りで調べるメール(許可リストなどで除いたもの)の差出人・件名・本文の先頭が、${esc(c.name)} のサーバーに送られます。${esc(c.privacy)}家族や仕事の相手からのメールも含まれます。
+      <label class="switch" style="margin-top:8px"><input type="checkbox" id="agree">内容を読み、送ることに同意します(あとで「使わない」か「Pi の上の AI」に変えると、同意を取り消せます)</label></div>`;
+  };
+  $$("input[name=aim]").forEach((r) => (r.onchange = showConsent));
+  showConsent();
+  $("#aisave").onclick = async () => {
+    const m = $("input[name=aim]:checked").value, body = { ai_mode: m, ai_weight: +$("#aw").value, ai_ham_weight: +$("#ahw").value };
+    if (a.cloud[m] && !(p.ai_consent && p.ai_consent_mode === m)) {
+      if (!$("#agree") || !$("#agree").checked) return toast("クラウドの AI を使うには、同意のチェックを入れてください", true);
+      body.consent = true;
+    }
+    try { await api("/api/ai/prefs", body); toast("保存しました"); paneAI(); } catch (e) { toast(e.message, true); }
+  };
+  $("#trgo").onclick = async () => {
+    const m = $("#trm").value;
+    if (!m) return;
+    if (a.cloud[m] && !(p.ai_consent && p.ai_consent_mode === m)) return toast(`${a.cloud[m].name} を試すには、上で選んで同意し、保存してください`, true);
+    try { await api("/api/ai/trial", { mode: m, n: +$("#trn").value }); toast("始めました"); paneAI(); } catch (e) { toast(e.message, true); }
+  };
+  $("#sumsave").onclick = async () => { try { await api("/api/ai/prefs", { summary: $("#sum").checked, summary_mail: $("#summ").checked }); toast("保存しました"); paneAI(); } catch (e) { toast(e.message, true); } };
+  $("#sumnow").onclick = async () => { try { await api("/api/ai/summary-now", {}); toast("要約を作り始めました(Pi の AI は数分かかります)"); paneAI(); } catch (e) { toast(e.message, true); } };
+  if (running || a.summary_running) AITIMER = setTimeout(() => TAB === "ai" && paneAI(), 4000);
+}
+function trialHtml(t) {
+  if (!t || t.state === "none") return "";
+  if (t.state === "failed") return `<div class="tip ng">試せませんでした:${esc(t.error)}</div>`;
+  const items = t.items || [], th = t.threshold;
+  const head = t.state === "running" ? `<div class="tip warn"><b>${esc(t.phase || "試しています")}</b> ${t.total ? `${t.done} / ${t.total} 通` : ""}(${esc(AI ? AI.names[t.mode] : t.mode)})</div>` : "";
+  if (!items.length) return head;
+  const folders = [...new Set(items.map((i) => i.folder))];
+  const cnt = (f, k) => items.filter((i) => i.folder === f && (k === "ai" ? i.ai && i.ai.verdict === "spam" && i.ai.confidence >= 60 : i[k])).length;
+  const sum = folders.map((f) => `<tr><td><b>${esc(f)}</b>(${items.filter((i) => i.folder === f).length} 通)</td><td>${cnt(f, "spam_score")}</td><td>${cnt(f, "ai")}</td><td>${cnt(f, "spam_total")}</td></tr>`).join("");
+  const ver = (b) => b ? '<span class="badge ng">迷惑</span>' : '<span class="badge">ふつう</span>';
+  return `${head}<h3>結果${t.state === "done" ? `(${fmtTime(t.finished)}・${esc(AI ? AI.names[t.mode] : t.mode)})` : ""}</h3>
+    <table><tr><th>フォルダ</th><th>点数だけで迷惑</th><th>AI が迷惑</th><th>あわせて迷惑</th></tr>${sum}</table>
+    <p class="muted" style="font-size:13px">迷惑メールフォルダのメールは、あなたが迷惑メールとして分けたもの(見逃したくないもの)です。受信箱で「迷惑」になったものは、本当に迷惑メールか、ふつうのメールの巻き込みかを下の一覧で確かめてください。「あわせて」は、点数に AI の分を足したもので、しきい値は ${th ?? "—"} 点です。</p>
+    <table class="hist"><tr><th>差出人・件名</th><th style="width:80px">点数だけ</th><th style="width:80px">AI</th><th style="width:80px">あわせて</th></tr>
+    ${items.map((i) => `<tr><td><div class="subj">${esc(i.subject || "(件名なし)")}</div><div class="sub">${esc(i.folder)} ・ ${esc(i.from_name ? `${i.from_name} <${i.from}>` : i.from)}</div>${aiLine(i.ai)}${i.err ? `<div class="sub">${esc(i.err)}</div>` : ""}</td>
+      <td>${i.score == null ? "—" : `${ver(i.spam_score)}<div class="sub">${i.score} 点</div>`}</td>
+      <td>${i.ai && i.ai.verdict ? `${ver(i.ai.verdict === "spam" && i.ai.confidence >= 60)}<div class="sub">${i.ai.sec} 秒</div>` : "—"}</td>
+      <td>${i.total == null ? "—" : `${ver(i.spam_total)}<div class="sub">${i.total} 点</div>`}</td></tr>`).join("")}</table>`;
 }
 
 // ---- アカウント設定 ----

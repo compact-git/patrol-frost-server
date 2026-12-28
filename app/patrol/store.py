@@ -218,8 +218,9 @@ def account_by_email(email):
 
 
 def delete_account(acc_id):
-    for t in ("rules", "history", "pop_seen", "skip_once"):
+    for t in ("rules", "history", "pop_seen", "skip_once", "summaries"):
         x(f"DELETE FROM {t} WHERE account_id=?", (acc_id,))
+    x("DELETE FROM settings WHERE key IN (?,?)", (f"sum_state_{acc_id}", f"ai_usage_{acc_id}"))
     x("DELETE FROM accounts WHERE id=?", (acc_id,))
 
 

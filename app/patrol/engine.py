@@ -5,6 +5,7 @@ import time
 import traceback
 from concurrent.futures import ThreadPoolExecutor
 
+import ai
 import store
 from boxes import AuthError, Imap, NetError, Pop
 from mailutil import Mail, mutf7_decode, rspamd_check, rspamd_learn, tag_subject, untag_subject
@@ -122,8 +123,73 @@ def uses_score(rules):
     return any(c.get("field") == "score" for r in rules if r.get("enabled", True) for c in r.get("conds") or [])
 
 
-def decide(acc, prefs, rules, mail):
-    """戻り値 dict(action, reason, score, symbols, kind)"""
+def _first_rule(acc, rules, mail, score):
+    """最初に当てはまるルールと、それより前に点数を使うルールがあったか。"""
+    score_before = False
+    for r in rules:
+        if not r.get("enabled", True) or not action_ok(r.get("action"), acc["protocol"]):
+            continue
+        uses = any(c.get("field") == "score" for c in r.get("conds") or [])
+        if rule_match(r, mail, score):
+            return r, score_before or uses
+        score_before = score_before or uses
+    return None, True
+
+
+def _ai_needed(acc, prefs, mail, out, ctx):
+    """AI に聞くか(許可リスト・拒否リストに当たったものと、はっきりしているものは聞かない)。"""
+    if not ctx or ctx.get("mode", "off") == "off":
+        return False
+    if out["score"] is None:
+        return False                      # 判定エンジンが止まっているときは、AI だけで決めない
+    if out["score"] >= ai.SKIP_SCORE:
+        return False                      # もう十分に迷惑メール
+    if mail.from_addr and mail.from_addr in ctx["ham_senders"]:
+        return False                      # 本人が「ふつう」と教えた差出人
+    if not prefs.get("spam_enabled", True) and not ctx.get("uses_score"):
+        return False
+    return True
+
+
+def ai_context(acc, prefs, rules):
+    """見回り 1 回分の、AI の準備(使わないときは None)。"""
+    s = ai.settings()
+    mode = ai.active_mode(prefs, s)
+    if mode == "off":
+        return None
+    b = ai.Budget(mode)
+    if mode == "local" and acc["protocol"] == "pop":
+        b.left = 3      # POP は見回りのあいだサーバーにつなぎっぱなしなので、長く待たせない
+    return {"mode": mode, "s": s, "budget": b, "ham_senders": ai.ham_senders(acc["id"]),
+            "uses_score": uses_score(rules)}
+
+
+def apply_ai(acc, prefs, mail, out, ctx, force=False):
+    """AI に聞いて、点数に足す。out を書き換える。"""
+    if not force and not _ai_needed(acc, prefs, mail, out, ctx):
+        return
+    mode = ctx["mode"]
+    if not force and not ctx["budget"].take():
+        out["ai"] = {"skipped": "この見回りで AI に聞ける通数を超えたため、点数だけで判定しました"}
+        return
+    if ai.is_cloud(mode) and not ai.count_cloud(acc["id"], mode, ctx["s"]):
+        out["ai"] = {"skipped": "今日 AI に送れる通数の上限に達したため、点数だけで判定しました"}
+        return
+    try:
+        v = ai.judge(mail, [[n, 0] for n in out.get("names") or []] or out["symbols"], mode, acc["id"], ctx["s"])
+    except ai.AIError as e:
+        out["ai"] = {"error": str(e)}
+        return
+    out["ai"] = v
+    add, name = ai.adjust(v, prefs)
+    if name:
+        out["rspamd_score"] = out["score"]
+        out["score"] = round(out["score"] + add, 2)
+        out["symbols"] = [[name, add]] + [x for x in out["symbols"] if x[0] not in ("AI_SPAM", "AI_HAM")][:7]
+
+
+def decide(acc, prefs, rules, mail, ctx=None):
+    """戻り値 dict(action, reason, score, symbols, kind, ai)"""
     out = {"action": "none", "reason": "", "score": None, "symbols": [], "scan_error": ""}
     hit = list_match(prefs.get("allow_list"), mail)
     if hit:
@@ -133,20 +199,27 @@ def decide(acc, prefs, rules, mail):
         try:
             r = rspamd_check(mail, acc["email"])
             out["score"], out["symbols"] = r["score"], r["symbols"]
+            out["names"] = r.get("names", [])
         except Exception as e:  # noqa: BLE001
             out["scan_error"] = f"判定エンジンに問い合わせできません:{e}"
     hit = list_match(prefs.get("block_list"), mail)
     if hit:
         out.update(action=prefs["block_action"], reason=f"拒否リスト({hit})")
         return out
-    for r in rules:
-        if not r.get("enabled", True) or not action_ok(r.get("action"), acc["protocol"]):
-            continue
-        if rule_match(r, mail, out["score"]):
-            out.update(action=r["action"], reason=f"ルール「{r.get('name') or '名前なし'}」")
-            return out
+    rule, need_score = _first_rule(acc, rules, mail, out["score"])
+    if need_score:
+        # 点数を使うルール・点数の判定まで進むときだけ、AI に聞いて点数を決める
+        apply_ai(acc, prefs, mail, out, ctx)
+        rule, _ = _first_rule(acc, rules, mail, out["score"])
+    if rule:
+        out.update(action=rule["action"], reason=f"ルール「{rule.get('name') or '名前なし'}」")
+        return out
     if prefs.get("spam_enabled", True) and out["score"] is not None and out["score"] >= threshold(prefs):
-        out.update(action=prefs["spam_action"], reason=f"迷惑メール判定({out['score']} 点 ≧ {threshold(prefs)} 点)")
+        why = f"迷惑メール判定({out['score']} 点 ≧ {threshold(prefs)} 点)"
+        v = out.get("ai") or {}
+        if v.get("verdict") == "spam" and "rspamd_score" in out:
+            why += f"・AI:{v.get('reason') or '迷惑メールらしい'}"
+        out.update(action=prefs["spam_action"], reason=why)
     return out
 
 
@@ -164,7 +237,7 @@ def _entry(mail, d, partial):
     return {"from": mail.from_addr, "from_name": mail.from_name, "subject": mail.subject[:300],
             "score": d["score"], "symbols": d["symbols"], "action": d["action"], "reason": d["reason"],
             "kind": _kind(d["action"]), "msgid": mail.msgid, "partial": partial, "ok": True,
-            "err": d.get("scan_error", "")}
+            "err": d.get("scan_error", ""), "ai": d.get("ai"), "rspamd_score": d.get("rspamd_score")}
 
 
 # ================= 見回り =================
@@ -212,6 +285,7 @@ def _patrol_imap(acc, pw):
     prefs, state, rules = store.acc_prefs(acc), store.acc_state(acc), store.rules(acc["id"])
     box = Imap(acc, pw)
     checked = acted = 0
+    ctx = ai_context(acc, prefs, rules)
     try:
         uv = box.select("INBOX")
         if "last" not in state or state.get("uv") != uv:
@@ -234,7 +308,7 @@ def _patrol_imap(acc, pw):
                 store.save_state(acc["id"], state)
                 continue
             checked += 1
-            d = decide(acc, prefs, rules, mail)
+            d = decide(acc, prefs, rules, mail, ctx)
             e = _entry(mail, d, partial)
             e["folder"] = "INBOX"
             a = d["action"]
@@ -306,6 +380,7 @@ def _patrol_pop(acc, pw):
     prefs, state, rules = store.acc_prefs(acc), store.acc_state(acc), store.rules(acc["id"])
     box = Pop(acc, pw)
     checked = acted = 0
+    ctx = ai_context(acc, prefs, rules)
     seen = {r["uidl"] for r in store.q("SELECT uidl FROM pop_seen WHERE account_id=?", (acc["id"],))}
     pending_hist, new_seen = [], []
     try:
@@ -328,7 +403,7 @@ def _patrol_pop(acc, pw):
             if store.take_skip(acc["id"], mail.msgid):
                 continue
             checked += 1
-            d = decide(acc, prefs, rules, mail)
+            d = decide(acc, prefs, rules, mail, ctx)
             e = _entry(mail, d, partial)
             e["uidl"] = u
             if d["action"] == "delete":

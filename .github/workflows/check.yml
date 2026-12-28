@@ -1,0 +1,33 @@
+# Patrol Frost Server の確認(文法・compose の書き方・AI のコンテナの版が arm64 にあるか)
+name: check
+on:
+  push:
+    branches: [main]
+  pull_request:
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Python と JavaScript の文法
+        run: |
+          python3 -m py_compile app/patrol/*.py
+          for f in app/patrol/static/*.js; do node --check "$f"; done
+          python3 -c "import json;json.load(open('app/patrol/static/licenses.json'))"
+          bash -n install.sh host/updater.sh app/entrypoint.sh filter/entrypoint.sh
+      - name: compose(AI なし・あり)
+        run: |
+          cp .env.example .env
+          docker compose config -q
+          COMPOSE_PROFILES=ai docker compose config --services | grep -qx ai
+          docker compose config --services | grep -qvx ai
+      - name: AI のコンテナ(arm64・amd64)
+        run: |
+          IMG=$(COMPOSE_PROFILES=ai docker compose config | awk '/image: .*ollama/{print $2}')
+          echo "$IMG"
+          docker manifest inspect "$IMG" | grep -q '"architecture": "arm64"'
+          docker manifest inspect "$IMG" | grep -q '"architecture": "amd64"'
+      - name: 見回り・AI の判定・試す・要約(偽のサーバーで)
+        run: |
+          pip install cryptography
+          python3 -m unittest discover -s tests -v

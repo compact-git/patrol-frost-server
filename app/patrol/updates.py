@@ -96,7 +96,7 @@ def state(current, force=False):
             "newer": bool(lat) and vkey(lat) > vkey(current), "status": st, "history": list(reversed(hist)), "log": log}
 
 
-def request(tag):
+def request(tag, ai=None):
     if not ENABLED:
         raise ValueError("このサーバーでは、管理者画面からの更新は使えません")
     if tag != "latest" and not TAG_RE.match(tag or ""):
@@ -106,6 +106,9 @@ def request(tag):
     st = _read_json(os.path.join(d, "status.json")) or {}
     if st.get("state") == "running" or os.path.exists(os.path.join(d, "request")):
         raise ValueError("すでに更新中です")
+    if ai is not None:
+        with open(os.path.join(d, "ai"), "w", encoding="ascii") as f:
+            f.write("on" if ai else "off")
     tmp = os.path.join(d, "request.tmp")
     with open(tmp, "w", encoding="ascii") as f:
         f.write(tag)

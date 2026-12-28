@@ -22,6 +22,12 @@ flock -n 9 || exit 0                          # すでに更新中なら何も�
 
 RAW=$(head -c 40 "$REQ" 2>/dev/null | tr -cd 'A-Za-z0-9.')
 rm -f "$REQ"
+# Pi の上の AI を入れる・外す札(on / off だけ受け付ける)
+AIOPT=()
+if [ -f "$UPD/ai" ]; then
+  case "$(head -c 4 "$UPD/ai" | tr -cd 'a-z')" in on) AIOPT=(--ai) ;; off) AIOPT=(--no-ai) ;; esac
+  rm -f "$UPD/ai"
+fi
 FROM=$(tr -cd '0-9.' < "$DIR/VERSION" 2>/dev/null)
 NOW=$(date +%s)
 
@@ -64,7 +70,7 @@ if ! curl -fsSL "https://raw.githubusercontent.com/$REPO/$TAG/install.sh" -o "$S
   status failed "$TAG" "その版の導入スクリプトを取得できませんでした"
   exit 1
 fi
-if bash "$SCRIPT" --tag "$TAG" --dir "$DIR" >> "$LOG" 2>&1; then
+if bash "$SCRIPT" --tag "$TAG" --dir "$DIR" "${AIOPT[@]}" >> "$LOG" 2>&1; then
   rm -f "$SCRIPT"
   echo "[$(date '+%F %T')] 完了しました" >> "$LOG"
   status done "$TAG" "更新しました"

@@ -19,6 +19,8 @@ services:
       PFS_PROFILE: ${PFS_PROFILE:-standard}
       PFS_UPDATER: ${PFS_UPDATER:-none}
       PFS_MEM_INFO: "${PFS_APP_MEM:-256m}/${PFS_FILTER_MEM:-640m}"
+      PFS_AI_URL: http://ai:11434
+      PFS_AI_HINT: ${PFS_AI_HINT:-}
     ports:
       - "${PFS_BIND:-0.0.0.0}:${PFS_PORT:-8585}:8585"
     volumes:
@@ -27,6 +29,22 @@ services:
       - filter
     restart: unless-stopped
     mem_limit: ${PFS_APP_MEM:-256m}
+    logging: {driver: json-file, options: {max-size: "1m", max-file: "3"}}
+
+  # Pi の上の AI(Ollama)。COMPOSE_PROFILES=ai のときだけ動く。Docker の内部だけで、Pi のポートは使わない
+  ai:
+    image: ${PFS_AI_IMAGE:-ollama/ollama:0.40.26}
+    container_name: ${PFS_PREFIX:-pfs}-ai
+    profiles: ["ai"]
+    environment:
+      OLLAMA_KEEP_ALIVE: 10m          # 最後に使ってから 10 分でメモリから外す
+      OLLAMA_NUM_PARALLEL: "1"
+      OLLAMA_MAX_LOADED_MODELS: "1"
+      OLLAMA_NOPRUNE: "1"
+    volumes:
+      - ${PFS_DATA_DIR:-./data}/ai:/root/.ollama
+    restart: unless-stopped
+    mem_limit: ${PFS_AI_MEM:-4g}
     logging: {driver: json-file, options: {max-size: "1m", max-file: "3"}}
 
   filter:
