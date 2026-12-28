@@ -88,7 +88,7 @@ def acc_view(acc):
         "last_check": acc["last_check"], "last_ok": acc["last_ok"], "last_error": acc["last_error"],
         "fail_count": acc["fail_count"], "next_check": nxt, "running": acc["id"] in engine._running,
         "stat_checked": acc["stat_checked"], "stat_acted": acc["stat_acted"], "created": acc["created"],
-        "prefs": prefs, "threshold": engine.threshold(prefs), "learned": engine.learn_progress(acc),
+        "prefs": {k: v for k, v in prefs.items() if k != "summary_smtp_pw"}, "threshold": engine.threshold(prefs), "learned": engine.learn_progress(acc),
     }
 
 
@@ -448,7 +448,11 @@ class H(BaseHTTPRequestHandler):
                           "model": s["ai_local_model"], "label": ai.LOCAL_MODELS.get(s["ai_local_model"], {}).get("label", "")},
                 "summary_times": s["ai_summary_times"], "daily": s["ai_cloud_daily"],
                 "summaries": aitools.summaries(acc["id"]), "summary_running": acc["id"] in SUM_RUNNING,
-                "trial": aitools.trial_state(acc["id"]), "weights": {"skip": ai.SKIP_SCORE, "conf": ai.CONF_MIN}}
+                "trial": aitools.trial_state(acc["id"]), "weights": {"skip": ai.SKIP_SCORE, "conf": ai.CONF_MIN},
+                "forward": {"to": prefs.get("summary_to") or "", "on": bool(prefs.get("summary_forward") and prefs.get("summary_to")),
+                            "smtp": prefs.get("summary_smtp") or aitools.smtp_guess(acc), "tag": aitools.SUBJECT_TAG,
+                            "pending": aitools._pending.get(acc["id"], {}).get("to", "") if aitools._pending.get(acc["id"], {}).get("exp", 0) > time.time() else "",
+                            "username": acc["username"] or acc["email"]}}
 
     def ai_post(self, p, b, acc):
         aid = acc["id"]
@@ -480,6 +484,23 @@ class H(BaseHTTPRequestHandler):
             if "summary_mail" in b:
                 prefs["summary_mail"] = bool(b["summary_mail"]) and acc["protocol"] == "imap"
             store.save_prefs(aid, prefs)
+            return {"ok": True, **self.ai_view(store.account(aid))}
+        if p == "/api/ai/forward-start":
+            try:
+                r = aitools.start_forward(aid, b.get("to"), b.get("smtp") or {}, str(b.get("smtp_password") or ""))
+            except ValueError as e:
+                raise ApiError(400, str(e))
+            except RuntimeError as e:
+                raise ApiError(502, str(e))
+            return {"ok": True, **r}
+        if p == "/api/ai/forward-verify":
+            try:
+                to = aitools.finish_forward(aid, b.get("code"))
+            except ValueError as e:
+                raise ApiError(400, str(e))
+            return {"ok": True, "to": to, **self.ai_view(store.account(aid))}
+        if p == "/api/ai/forward-stop":
+            aitools.stop_forward(aid)
             return {"ok": True, **self.ai_view(store.account(aid))}
         if p == "/api/ai/trial":
             try:

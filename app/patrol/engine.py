@@ -400,7 +400,7 @@ def _patrol_pop(acc, pw):
             raw, partial = box.fetch(num, sizes.get(num, 0))
             new_seen.append(u)
             mail = Mail(raw, partial)
-            if store.take_skip(acc["id"], mail.msgid):
+            if store.take_skip(acc["id"], mail.msgid) or mail.patrol_mark == "summary":
                 continue
             checked += 1
             d = decide(acc, prefs, rules, mail, ctx)

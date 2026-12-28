@@ -254,6 +254,10 @@ def make_summary(acc_id, manual=False):
             d["mailed"] = _append_summary(acc, pw, d)
         except Exception as e:  # noqa: BLE001
             d["mail_error"] = str(e)[:200]
+    try:
+        d["sent_to"] = forward_summary(acc, prefs, d)
+    except Exception as e:  # noqa: BLE001
+        d["send_error"] = str(e)[:200]
     _save_summary(acc_id, d)
     st = _sstate(acc_id)
     st["sum_ts"] = now
@@ -264,7 +268,7 @@ def make_summary(acc_id, manual=False):
 def _append_summary(acc, pw, d):
     msg = EmailMessage()
     when = time.strftime("%m/%d %H:%M")
-    msg["Subject"] = f"【メールの要約】{when}(新しいメール {d['count']} 通)"
+    msg["Subject"] = f"{SUBJECT_TAG} {when}(新しいメール {d['count']} 通)"
     msg["From"] = email.utils.formataddr(("Patrol Frost(メールの要約)", acc["email"]))
     msg["To"] = acc["email"]
     msg["Date"] = email.utils.formatdate(localtime=True)
@@ -330,3 +334,151 @@ def scheduler():
 
 def start():
     threading.Thread(target=scheduler, name="summary", daemon=True).start()
+
+
+# ================= 要約をほかのアドレスへ送る(本人のアカウントの送信サーバー=SMTP) =================
+import hashlib  # noqa: E402
+import re  # noqa: E402
+import secrets  # noqa: E402
+import smtplib  # noqa: E402
+import ssl  # noqa: E402
+
+from mailutil import domain_of, is_gmail_host  # noqa: E402
+
+SUBJECT_TAG = "[Patrol/要約]"
+EMAIL_RE = re.compile(r"^[^@\s]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$")
+SMTP_TIMEOUT = 30
+_pending = {}      # acc_id -> {"to", "smtp", "pw_enc", "hash", "exp", "tries"}
+
+
+def smtp_guess(acc):
+    """送信サーバーの候補(受信のサーバー名・メールのドメインから)。"""
+    if acc["provider"] == "gmail" or is_gmail_host(acc["host"]):
+        return {"host": "smtp.gmail.com", "port": 465, "security": "ssl"}
+    h = acc["host"] or ""
+    d = domain_of(acc["email"])
+    for pre in ("imap.", "pop.", "pop3."):
+        if h.startswith(pre):
+            return {"host": "smtp." + h[len(pre):], "port": 587, "security": "starttls"}
+    return {"host": f"smtp.{d}" if d else h, "port": 587, "security": "starttls"}
+
+
+def clean_smtp(b, acc):
+    host = str(b.get("host") or "").strip().lower()
+    if not re.match(r"^[a-z0-9.-]+$", host or "-"):
+        raise ValueError("送信サーバーの名前が正しくありません")
+    try:
+        port = int(b.get("port") or 0)
+    except (TypeError, ValueError):
+        port = 0
+    if not 1 <= port <= 65535:
+        raise ValueError("ポートは 1〜65535 の数字で入れてください")
+    sec = b.get("security") if b.get("security") in ("ssl", "starttls", "none") else "starttls"
+    user = str(b.get("username") or "").strip() or acc["username"] or acc["email"]
+    return {"host": host, "port": port, "security": sec, "username": user[:200]}
+
+
+def _smtp_send(acc, smtp, pw, msg):
+    verify = bool(acc.get("verify_cert", 1))
+    ctx = ssl.create_default_context()
+    if not verify:
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
+    try:
+        if smtp["security"] == "ssl":
+            s = smtplib.SMTP_SSL(smtp["host"], smtp["port"], timeout=SMTP_TIMEOUT, context=ctx)
+        else:
+            s = smtplib.SMTP(smtp["host"], smtp["port"], timeout=SMTP_TIMEOUT)
+            s.ehlo()
+            if smtp["security"] == "starttls":
+                s.starttls(context=ctx)
+                s.ehlo()
+    except (OSError, smtplib.SMTPException) as e:
+        raise RuntimeError(f"送信サーバー({smtp['host']}:{smtp['port']})につながりません:{e}") from None
+    try:
+        try:
+            s.login(smtp["username"], pw)
+        except smtplib.SMTPAuthenticationError as e:
+            raise RuntimeError(f"送信サーバーにログインできません(ユーザー名・パスワードを確かめてください):{e.smtp_code}") from None
+        except smtplib.SMTPNotSupportedError:
+            pass        # ログインの要らないサーバー
+        s.send_message(msg)
+    except smtplib.SMTPException as e:
+        raise RuntimeError(f"送れませんでした:{e}") from None
+    finally:
+        try:
+            s.quit()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def _mail(acc, to, subject, body):
+    msg = EmailMessage()
+    msg["Subject"] = subject
+    msg["From"] = email.utils.formataddr(("Patrol Frost(メールの要約)", acc["email"]))
+    msg["To"] = to
+    msg["Date"] = email.utils.formatdate(localtime=True)
+    msg["Message-ID"] = email.utils.make_msgid(domain="patrol-frost.local")
+    msg["X-Patrol-Frost"] = "summary"
+    msg.set_content(body, charset="utf-8")
+    return msg
+
+
+def start_forward(acc_id, to, smtp_in, smtp_pw=""):
+    """送り先の確認:送信サーバーでログインし、確認の番号を送る。"""
+    acc = store.account(acc_id)
+    to = str(to or "").strip()
+    if not EMAIL_RE.match(to) or len(to) > 254:
+        raise ValueError("送り先のメールアドレスが正しくありません")
+    smtp = clean_smtp(smtp_in, acc)
+    pw = smtp_pw or store.dec(acc["pw_enc"])
+    code = f"{secrets.randbelow(1000000):06d}"
+    msg = _mail(acc, to, f"{SUBJECT_TAG} 確認の番号 {code}",
+                f"Patrol Frost Server の「メールの要約」の送り先に、このアドレスが登録されようとしています。\n\n"
+                f"確認の番号:{code}\n\n個人用画面の「AI」タブに、この番号を入れてください(30 分で無効になります)。\n"
+                f"心当たりがないときは、このメールを捨ててください(何も起きません)。\n\n登録しようとしているアカウント:{acc['email']}")
+    _smtp_send(acc, smtp, pw, msg)
+    _pending[acc_id] = {"to": to, "smtp": smtp, "pw_enc": store.enc(smtp_pw) if smtp_pw else "",
+                        "hash": hashlib.sha256(code.encode()).hexdigest(), "exp": time.time() + 1800, "tries": 0}
+    return {"to": to, "smtp": smtp}
+
+
+def finish_forward(acc_id, code):
+    p = _pending.get(acc_id)
+    if not p or time.time() > p["exp"]:
+        raise ValueError("確認の番号の期限が切れました。もう一度「確認の番号を送る」を押してください")
+    p["tries"] += 1
+    if p["tries"] > 5:
+        _pending.pop(acc_id, None)
+        raise ValueError("間違いが続いたため、やり直してください")
+    if hashlib.sha256(str(code or "").strip().encode()).hexdigest() != p["hash"]:
+        raise ValueError("確認の番号が違います")
+    _pending.pop(acc_id, None)
+    acc = store.account(acc_id)
+    prefs = store.acc_prefs(acc)
+    prefs.update(summary_to=p["to"], summary_smtp=p["smtp"], summary_smtp_pw=p["pw_enc"], summary_forward=True)
+    store.save_prefs(acc_id, prefs)
+    return p["to"]
+
+
+def stop_forward(acc_id):
+    _pending.pop(acc_id, None)
+    acc = store.account(acc_id)
+    prefs = store.acc_prefs(acc)
+    for k in ("summary_to", "summary_smtp", "summary_smtp_pw"):
+        prefs.pop(k, None)
+    prefs["summary_forward"] = False
+    store.save_prefs(acc_id, prefs)
+
+
+def forward_summary(acc, prefs, d):
+    """要約を、確認済みの送り先へ送る。"""
+    to, smtp = prefs.get("summary_to"), prefs.get("summary_smtp")
+    if not (prefs.get("summary_forward") and to and smtp):
+        return None
+    pw = store.dec(prefs["summary_smtp_pw"]) if prefs.get("summary_smtp_pw") else store.dec(acc["pw_enc"])
+    when = time.strftime("%m/%d %H:%M")
+    body = (d["text"] + f"\n\n--\n{acc['email']} に届いたメールを、Patrol Frost Server が AI でまとめました("
+            + ai.MODE_NAMES.get(d["mode"], "") + ")。AI のまとめには間違いがあることがあります。大事なメールは元のメールで確かめてください。")
+    _smtp_send(acc, smtp, pw, _mail(acc, to, f"{SUBJECT_TAG} {when}(新しいメール {d['count']} 通)", body))
+    return to

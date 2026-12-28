@@ -29,5 +29,5 @@ jobs:
           docker manifest inspect "$IMG" | grep -q '"architecture": "amd64"'
       - name: 見回り・AI の判定・試す・要約(偽のサーバーで)
         run: |
-          pip install cryptography
+          pip install cryptography aiosmtpd
           python3 -m unittest discover -s tests -v

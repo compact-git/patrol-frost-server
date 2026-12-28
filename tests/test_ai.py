@@ -181,6 +181,34 @@ class T(unittest.TestCase):
         self.assertEqual(aitools._slot_key("7:00,18:00", t), "2026-12-28 18:00")
         self.assertIsNone(aitools._slot_key("7:00", time.mktime(time.strptime("2026-12-28 06:00", "%Y-%m-%d %H:%M"))))
 
+    def test_6_forward(self):
+        from aiosmtpd.controller import Controller
+        got = []
+
+        class H:
+            async def handle_DATA(self, server, session, envelope):
+                got.append((envelope.rcpt_tos, envelope.content.decode("utf-8", "replace")))
+                return "250 OK"
+        c = Controller(H(), hostname="127.0.0.1", port=18925)
+        c.start()
+        try:
+            smtp = {"host": "127.0.0.1", "port": 18925, "security": "none"}
+            aitools.start_forward(self.acc, "me@gmail.example", smtp)
+            import email as em
+            m = em.message_from_string(got[-1][1])
+            subj = str(em.header.make_header(em.header.decode_header(m["Subject"])))
+            self.assertIn("[Patrol/要約]", subj)
+            code = subj.split()[-1]
+            with self.assertRaises(ValueError):
+                aitools.finish_forward(self.acc, "000000" if code != "000000" else "111111")
+            self.assertEqual(aitools.finish_forward(self.acc, code), "me@gmail.example")
+            d = aitools.make_summary(self.acc, manual=True)
+            self.assertEqual(d.get("sent_to"), "me@gmail.example")
+            self.assertEqual(got[-1][0], ["me@gmail.example"])
+            self.assertIn("X-Patrol-Frost: summary", got[-1][1])
+        finally:
+            c.stop()
+
 
 if __name__ == "__main__":
     unittest.main()

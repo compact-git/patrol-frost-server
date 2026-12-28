@@ -550,9 +550,24 @@ async function paneAI() {
     <h2>毎日のメールの要約</h2>
     <p class="lead">${esc(a.summary_times.replace(/,/g, "・"))} に、前回からの<b>ふつうのメール</b>を AI がまとめます(迷惑メールとして処理したものは件数だけ)。この画面の下に出ます。</p>
     <label class="switch"><input type="checkbox" id="sum" ${p.summary ? "checked" : ""}>毎日の要約を作る(上で AI を選んでいるときだけ)</label>
-    <label class="switch"><input type="checkbox" id="summ" ${p.summary_mail ? "checked" : ""} ${imap ? "" : "disabled"}>要約をメールでも届ける(受信箱に「【メールの要約】」として入れます)${imap ? "" : "<span class='lockmsg'>IMAP 専用</span>"}</label>
+    <label class="switch"><input type="checkbox" id="summ" ${p.summary_mail ? "checked" : ""} ${imap ? "" : "disabled"}>このアカウントの受信箱にも入れる(件名「${esc(a.forward.tag)} …」)${imap ? "" : '<span class="badge warn" style="margin-left:6px">IMAP 専用</span>'}</label>
+    ${imap ? "" : '<p class="muted" style="font-size:13px;margin-top:0">POP は受け取るだけの方式なので、受信箱には入れられません。下の「ほかのアドレスへ送る」を使ってください。</p>'}
+    <h3>ほかのアドレスへ送る(Gmail など)</h3>
+    ${a.forward.on ? `<div class="tip"><b>送り先:${esc(a.forward.to)}</b> ✓ 確認済み<br>このアカウントの送信サーバー(${esc(a.forward.smtp.host)}:${a.forward.smtp.port})から、件名「${esc(a.forward.tag)} 日時(新しいメール N 通)」で送ります。Gmail ならフィルタでこの件名にラベルを付けられます。
+        <div class="actions"><button id="fwstop" class="danger">送るのをやめる</button></div></div>`
+    : `<p class="muted" style="font-size:13px">要約を、このアカウントの<b>送信サーバー(SMTP)</b>から、ほかのアドレスへ送ります。送り先を確かめるため、はじめにそのアドレスへ「確認の番号」を送ります。</p>
+      <div class="row"><div><label>送り先のメールアドレス</label><input type="email" id="fwto" placeholder="example@gmail.com" value="${esc(a.forward.pending || "")}"></div></div>
+      <div class="row"><div><label>送信サーバー(SMTP)</label><input type="text" id="fwhost" value="${esc(a.forward.smtp.host)}"></div>
+        <div style="max-width:120px"><label>ポート</label><input type="number" id="fwport" value="${a.forward.smtp.port}"></div>
+        <div style="max-width:200px"><label>暗号化</label><select id="fwsec">${[["ssl", "SSL/TLS(465 など)"], ["starttls", "STARTTLS(587 など)"], ["none", "なし"]].map(([k, n]) => `<option value="${k}" ${a.forward.smtp.security === k ? "selected" : ""}>${n}</option>`).join("")}</select></div></div>
+      <details><summary style="font-size:13px">ユーザー名・パスワードが受信と違うとき</summary>
+        <div class="row"><div><label>送信のユーザー名(空 = ${esc(a.forward.username)})</label><input type="text" id="fwuser" value="${esc(a.forward.smtp.username || "")}"></div>
+        <div><label>送信のパスワード(空 = 受信と同じ)</label><input type="password" id="fwpw" autocomplete="new-password"></div></div></details>
+      <p class="muted" style="font-size:13px">送信サーバーの名前とポートは、受信のサーバーから推測して入れています。メールソフトの「送信サーバー」の設定と同じものにしてください。</p>
+      <div class="actions"><button id="fwsend">確認の番号を送る</button></div>
+      <div id="fwcode" class="${a.forward.pending ? "" : "hidden"}"><label>届いた確認の番号(6 けた)</label><div class="row"><div style="max-width:200px"><input type="text" id="fwnum" inputmode="numeric" maxlength="6"></div><div><button class="primary" id="fwok">確かめる</button></div></div></div>`}
     <div class="actions"><button class="primary" id="sumsave">保存</button><button id="sumnow" ${a.active === "off" || a.summary_running ? "disabled" : ""}>${a.summary_running ? "要約を作っています…" : "今すぐ要約を作る"}</button></div>
-    ${a.summaries.length ? a.summaries.map((x) => `<div class="tip ${x.error ? "ng" : ""}"><b>${fmtTime(x.ts)}</b>${x.error ? ` 作れませんでした:${esc(x.error)}` : ` ・ 新しいメール ${x.count} 通${x.acted ? `・迷惑メール ${x.acted} 通` : ""}${x.mailed ? " ・ 受信箱にも入れました" : ""}${x.mail_error ? ` ・ 受信箱に入れられませんでした(${esc(x.mail_error)})` : ""}
+    ${a.summaries.length ? a.summaries.map((x) => `<div class="tip ${x.error ? "ng" : ""}"><b>${fmtTime(x.ts)}</b>${x.error ? ` 作れませんでした:${esc(x.error)}` : ` ・ 新しいメール ${x.count} 通${x.acted ? `・迷惑メール ${x.acted} 通` : ""}${x.mailed ? " ・ 受信箱にも入れました" : ""}${x.mail_error ? ` ・ 受信箱に入れられませんでした(${esc(x.mail_error)})` : ""}${x.sent_to ? ` ・ ${esc(x.sent_to)} へ送りました` : ""}${x.send_error ? ` ・ 送れませんでした(${esc(x.send_error)})` : ""}
       <div style="white-space:pre-wrap;margin-top:6px">${esc(x.text)}</div>`}</div>`).join("") : '<p class="muted">まだ要約はありません。</p>'}
     <p class="muted" style="font-size:13px">AI のまとめには間違いがあることがあります。大事なメールは元のメールで確かめてください。</p>
   </div>`;
@@ -580,7 +595,22 @@ async function paneAI() {
     try { await api("/api/ai/trial", { mode: m, n: +$("#trn").value }); toast("始めました"); paneAI(); } catch (e) { toast(e.message, true); }
   };
   $("#sumsave").onclick = async () => { try { await api("/api/ai/prefs", { summary: $("#sum").checked, summary_mail: $("#summ").checked }); toast("保存しました"); paneAI(); } catch (e) { toast(e.message, true); } };
-  $("#sumnow").onclick = async () => { try { await api("/api/ai/summary-now", {}); toast("要約を作り始めました(Pi の AI は数分かかります)"); paneAI(); } catch (e) { toast(e.message, true); } };
+  const fws = $("#fwsend");
+  if (fws) fws.onclick = async () => {
+    fws.disabled = true;
+    try {
+      await api("/api/ai/forward-start", { to: $("#fwto").value, smtp_password: $("#fwpw").value,
+        smtp: { host: $("#fwhost").value, port: +$("#fwport").value, security: $("#fwsec").value, username: $("#fwuser").value } });
+      toast("確認の番号を送りました。届いたメールの番号を入れてください");
+      $("#fwcode").classList.remove("hidden");
+    } catch (e) { toast(e.message, true); }
+    fws.disabled = false;
+  };
+  const fok = $("#fwok");
+  if (fok) fok.onclick = async () => { try { await api("/api/ai/forward-verify", { code: $("#fwnum").value }); toast("送り先を登録しました"); paneAI(); } catch (e) { toast(e.message, true); } };
+  const fst = $("#fwstop");
+  if (fst) fst.onclick = async () => { if (!confirm("要約をほかのアドレスへ送るのをやめますか?")) return; try { await api("/api/ai/forward-stop", {}); toast("やめました"); paneAI(); } catch (e) { toast(e.message, true); } };
+  $("#sumnow").onclick = async (ev) => { ev.target.disabled = true; try { await api("/api/ai/summary-now", {}); toast("要約を作り始めました(Pi の AI は数分かかります)"); paneAI(); } catch (e) { toast(e.message, true); } };
   if (running || a.summary_running) AITIMER = setTimeout(() => TAB === "ai" && paneAI(), 4000);
 }
 function trialHtml(t) {

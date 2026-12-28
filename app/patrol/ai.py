@@ -58,6 +58,7 @@ PREFS = {
     "ai_ham_weight": 3.0,     # AI が「ふつう」と言ったときに引く点数
     "summary": False,         # 毎日の要約を作る
     "summary_mail": False,    # 要約をメールでも届ける(IMAP:受信箱に入れる)
+    "summary_forward": False,  # 要約をほかのアドレスへ送る(確認済みの summary_to へ、本人の送信サーバーで)
 }
 
 SKIP_SCORE = 15.0      # これ以上の点数は、AI に聞かなくても迷惑メール
