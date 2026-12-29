@@ -533,7 +533,7 @@ async function paneAI() {
     ${anyAI ? "" : `<div class="tip warn">このサーバーでは、まだ AI が使えるようになっていません。${a.user_keys ? "下の「自分の API キーを使う」で、自分の Gemini・Groq のキーを入れると使えます。" : "使いたいときは、管理者に頼んでください。"}</div>`}
     <div class="choice">
       ${opt("off", "今までどおり、点数だけで判定します。")}
-      ${opt("local", `このサーバー(Pi)の上の AI。メールを外に出しません。そのかわり 1 通に 20〜60 秒ほどかかり、1 回の見回りで AI に聞くのは ${imap ? 8 : 3} 通までです(残りは点数だけで判定)。${a.local.ready ? "" : a.available.local ? "<br><b>管理者がまだモデルを取得していません。</b>" : ""}`)}
+      ${opt("local", `メールを見回っているサーバーの中で動く AI。メールを外に出しません。そのかわり 1 通に 20〜60 秒ほどかかり、1 回の見回りで AI に聞くのは ${imap ? 8 : 3} 通までです(残りは点数だけで判定)。${a.local.ready ? "" : a.available.local ? "<br><b>管理者がまだモデルを取得していません。</b>" : ""}`)}
       ${opt("gemini", "Google の AI。速くて賢いが、メールの中身が Google に送られます。")}
       ${opt("groq", "Groq の AI。速くて賢いが、メールの中身が Groq に送られます。")}
     </div>
@@ -555,7 +555,7 @@ async function paneAI() {
       <div><label>使う AI</label><select id="trm">${["local", "gemini", "groq"].filter((k) => a.available[k]).map((k) => `<option value="${k}" ${p.ai_mode === k ? "selected" : ""}>${esc(a.names[k])}</option>`).join("") || '<option value="">(使える AI がありません)</option>'}</select></div>
       <div><label>${imap ? "フォルダごとに読む通数" : "読む通数"}</label><select id="trn"><option>10</option><option>20</option><option>30</option></select></div>
     </div>
-    <p class="muted" style="font-size:13px">Pi の上の AI は 1 通 20〜60 秒かかります(10 通 ×2 フォルダで 10〜20 分)。クラウドの AI は、同意したサービスだけ試せます。</p>
+    <p class="muted" style="font-size:13px">巡回サーバーのローカル AI は 1 通 20〜60 秒かかります(10 通 ×2 フォルダで 10〜20 分)。クラウドの AI は、同意したサービスだけ試せます。</p>
     <div class="actions"><button id="trgo" ${running || !anyAI ? "disabled" : ""}>試す</button></div>
     <div id="trout">${trialHtml(tr)}</div>
   </div>
@@ -589,7 +589,7 @@ async function paneAI() {
     const need = c && !(p.ai_consent && p.ai_consent_mode === m);
     $("#consent").classList.toggle("hidden", !need);
     if (need) $("#consent").innerHTML = `<div class="tip warn"><b>${esc(c.name)} にメールの中身を送ることへの同意</b><br>このサービスを選ぶと、見回りで調べるメール(許可リストなどで除いたもの)の差出人・件名・本文の先頭が、${esc(c.name)} のサーバーに送られます。${esc(c.privacy)}家族や仕事の相手からのメールも含まれます。
-      <label class="switch" style="margin-top:8px"><input type="checkbox" id="agree">内容を読み、送ることに同意します(あとで「使わない」か「Pi の上の AI」に変えると、同意を取り消せます)</label></div>`;
+      <label class="switch" style="margin-top:8px"><input type="checkbox" id="agree">内容を読み、送ることに同意します(あとで「使わない」か「巡回サーバーのローカル AI」に変えると、同意を取り消せます)</label></div>`;
   };
   $$("input[name=aim]").forEach((r) => (r.onchange = showConsent));
   $$("[data-ks]").forEach((bt) => (bt.onclick = async () => {
@@ -640,7 +640,7 @@ async function paneAI() {
   if (fok) fok.onclick = async () => { try { await api("/api/ai/forward-verify", { code: $("#fwnum").value }); toast("送り先を登録しました"); paneAI(); } catch (e) { toast(e.message, true); } };
   const fst = $("#fwstop");
   if (fst) fst.onclick = async () => { if (!confirm("要約をほかのアドレスへ送るのをやめますか?")) return; try { await api("/api/ai/forward-stop", {}); toast("やめました"); paneAI(); } catch (e) { toast(e.message, true); } };
-  $("#sumnow").onclick = async (ev) => { ev.target.disabled = true; try { await api("/api/ai/summary-now", {}); toast("要約を作り始めました(Pi の AI は数分かかります)"); paneAI(); } catch (e) { toast(e.message, true); } };
+  $("#sumnow").onclick = async (ev) => { ev.target.disabled = true; try { await api("/api/ai/summary-now", {}); toast("要約を作り始めました(ローカル AI のときは数分かかります)"); paneAI(); } catch (e) { toast(e.message, true); } };
   if (running || a.summary_running) AITIMER = setTimeout(() => TAB === "ai" && paneAI(), 4000);
 }
 function trialHtml(t) {

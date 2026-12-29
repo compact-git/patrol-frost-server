@@ -40,7 +40,9 @@ CLOUD = {
                "privacy": "メールの中身が Groq(米国の会社)のサーバーに送られます。"},
 }
 MODES = ("off", "local", "gemini", "groq")
-MODE_NAMES = {"off": "使わない", "local": "Pi の上の AI", "gemini": "Google Gemini(クラウド)", "groq": "Groq(クラウド)"}
+# 利用者の画面の呼び方(利用者は Pi を知らないので「巡回サーバーのローカル AI」)。管理者の画面は「ローカル AI(この Pi の上)」と書き、利用者の呼び方も添える
+MODE_NAMES = {"off": "使わない", "local": "巡回サーバーのローカル AI", "gemini": "Google Gemini(クラウド)", "groq": "Groq(クラウド)"}
+LOCAL_USER_NAME = MODE_NAMES["local"]
 
 SETTINGS = {
     "ai_local": False,                 # Pi の AI を使えるようにする
@@ -264,7 +266,7 @@ def chat(mode, system, user, json_out=True, s=None, max_tokens=400, key=None):
         if json_out:
             body["format"] = "json"
         if not _local_lock.acquire(timeout=TIMEOUT["local"]):
-            raise AIError("Pi の AI が混んでいます")
+            raise AIError("ローカル AI が混んでいます(ほかのメールを判定中)")
         try:
             r = _post(OLLAMA + "/api/chat", body, {}, TIMEOUT["local"] * 2)
         finally:

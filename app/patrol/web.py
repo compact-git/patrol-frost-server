@@ -830,7 +830,7 @@ def admin_ai_view():
     s = ai.settings()
     out = {k: v for k, v in s.items() if not k.endswith("_key")}
     out.update(has_gemini_key=bool(ai.key_of("gemini", s)), has_groq_key=bool(ai.key_of("groq", s)),
-               local=ai.local_status(), models=ai.LOCAL_MODELS, cloud=ai.CLOUD, hint=ai.AI_HINT,
+               local=ai.local_status(), models=ai.LOCAL_MODELS, cloud=ai.CLOUD, hint=ai.AI_HINT, local_user_name=ai.LOCAL_USER_NAME,
                users={m: (store.q1("SELECT COUNT(*) AS n FROM accounts WHERE json_extract(prefs,'$.ai_mode')=?", (m,)) or {}).get("n", 0)
                       for m in ("local", "gemini", "groq")},
                summary_users=(store.q1("SELECT COUNT(*) AS n FROM accounts WHERE json_extract(prefs,'$.summary')=1") or {}).get("n", 0),

@@ -199,9 +199,9 @@ async function aiPane() {
   const a = AIX, L = a.local, pl = L.pull || {};
   const memGB = L.mem_mb ? (L.mem_mb / 1024).toFixed(1) : "?";
   const install = a.hint === "multi"
-    ? `<div class="tip warn"><b>Pi の AI はまだ入っていません。</b>Multi Frost Server の管理画面の「迷惑メール監視」カードで、<b>「Pi の AI」</b>を ON にしてください(AI の部品を入れて、この画面に戻ると使えます)。</div>`
-    : OV.updater ? `<div class="tip warn"><b>Pi の AI はまだ入っていません。</b>下のボタンで入れられます(数分かかります。そのあいだ見回りと画面が止まります)。<div class="actions"><button id="aiinst" class="primary">Pi の AI を入れる</button></div></div>`
-    : `<div class="tip warn"><b>Pi の AI はまだ入っていません。</b>Pi で次のコマンドを 1 回実行すると入ります。<div class="mono" style="margin-top:6px;word-break:break-all">curl -fsSL https://raw.githubusercontent.com/compact-git/patrol-frost-server/main/install.sh | sudo bash -s -- --ai</div></div>`;
+    ? `<div class="tip warn"><b>ローカル AI はまだ入っていません。</b>Multi Frost Server の管理画面の「迷惑メール監視」カードの設定で、<b>「Pi の上の AI」</b>を「使う」にしてください(AI の部品を入れて、この画面に戻ると使えます)。</div>`
+    : OV.updater ? `<div class="tip warn"><b>ローカル AI はまだ入っていません。</b>下のボタンで、この Pi に入れられます(数分かかります。そのあいだ見回りと画面が止まります)。<div class="actions"><button id="aiinst" class="primary">ローカル AI を入れる</button></div></div>`
+    : `<div class="tip warn"><b>ローカル AI はまだ入っていません。</b>この Pi で次のコマンドを 1 回実行すると入ります。<div class="mono" style="margin-top:6px;word-break:break-all">curl -fsSL https://raw.githubusercontent.com/compact-git/patrol-frost-server/main/install.sh | sudo bash -s -- --ai</div></div>`;
   const modelRows = Object.entries(a.models).map(([k, m]) => {
     const have = L.models.includes(k), short = L.mem_mb && L.mem_mb < m.min_mb;
     return `<label><input type="radio" name="lm" value="${k}" ${a.ai_local_model === k ? "checked" : ""}>${esc(m.label)} <span class="sub">${esc(m.size)}${have ? " ・ 取得済み" : ""}${short ? " ・ この Pi にはメモリが足りません" : ""}</span><small>${esc(m.note)}</small></label>`;
@@ -223,12 +223,13 @@ async function aiPane() {
     <h2>AI で迷惑メールを見分ける</h2>
     <p class="lead">今の判定(点数)は、日本語の文面を読めないため、銀行や通販を名乗るフィッシングを見逃しがちです。AI(言語モデル)に文面を読ませて、<b>迷惑メールなら点数を足し、ふつうのメールなら点数を引きます</b>。許可リスト → 拒否リスト → ルール → 点数、の流れはそのままです。</p>
     <div class="tip"><b>選べる AI</b>(利用者が自分の画面で選びます。ここでは、どれを選べるようにするかを決めます)
-      <ul><li><b>Pi の上の AI</b>:無料で、メールを外に出しません。そのかわり遅く(Pi 5 で 1 通 20〜60 秒)、使っているあいだメモリを 2〜4GB 使います。</li>
+      <ul><li><b>ローカル AI</b>(この Pi の上で動く AI。利用者の画面では「${esc(a.local_user_name)}」と表示されます):無料で、メールを外に出しません。そのかわり遅く(Pi 5 で 1 通 20〜60 秒)、使っているあいだメモリを 2〜4GB 使います。</li>
       <li><b>クラウドの AI(Gemini・Groq の無料枠)</b>:速くて賢いが、メールの中身が外の会社に送られます。利用者ごとの同意が要ります。</li></ul>
-      今使っている人:Pi の AI ${a.users.local} 人・Gemini ${a.users.gemini} 人・Groq ${a.users.groq} 人 ・ 要約 ${a.summary_users} 人</div>
+      今使っている人:ローカル AI ${a.users.local} 人・Gemini ${a.users.gemini} 人・Groq ${a.users.groq} 人 ・ 要約 ${a.summary_users} 人</div>
   </div>
   <div class="card">
-    <h2>Pi の上の AI ${L.running ? '<span class="badge ok">動作中</span>' : '<span class="badge warn">入っていません</span>'}</h2>
+    <h2>ローカル AI(この Pi の上で動く AI) ${L.running ? '<span class="badge ok">動作中</span>' : '<span class="badge warn">入っていません</span>'}</h2>
+    <p class="muted" style="font-size:13px;margin-top:0">利用者の画面では「${esc(a.local_user_name)}」と表示されます(利用者には Pi のことがわからなくても選べるように)。どちらも、この Pi の上で動く同じ AI です。</p>
     ${L.running ? `<p class="lead">Ollama ${esc(L.version)} ・ この Pi のメモリ ${memGB}GB</p>
       <label class="switch"><input type="checkbox" id="lon" ${a.ai_local ? "checked" : ""}>利用者が選べるようにする</label>
       <h3>モデル</h3><div class="choice">${modelRows}</div>
@@ -250,7 +251,7 @@ async function aiPane() {
     <div class="actions"><button class="primary" id="csave">保存</button></div></div>`;
   const save = async (body, msg = "保存しました") => { try { AIX = await api("/api/admin/ai", body); toast(msg); aiPane(); } catch (e) { toast(e.message, true); } };
   const test = async (mode, out) => {
-    $(out).innerHTML = '<p class="muted">確かめています…(Pi の AI は 1 分ほどかかることがあります)</p>';
+    $(out).innerHTML = '<p class="muted">確かめています…(ローカル AI は 1 分ほどかかることがあります)</p>';
     try {
       const r = (await api("/api/admin/ai/test", { mode })).result;
       $(out).innerHTML = `<div class="tip ${r.verdict === "spam" ? "" : "warn"}"><b>見本のフィッシングメールを判定させました</b>:${r.verdict === "spam" ? "迷惑メール" : "ふつうのメール"}(自信 ${r.confidence}%)・${esc(r.reason)} ・ ${r.sec} 秒${r.verdict === "spam" ? "" : "<br>見本を見抜けませんでした。モデルを大きくするか、ほかの AI も試してください。"}</div>`;
@@ -258,7 +259,7 @@ async function aiPane() {
   };
   const ins = $("#aiinst");
   if (ins) ins.onclick = async () => {
-    if (!confirm("Pi の AI(Ollama)を入れます。数分間、見回りと画面が止まります。よろしいですか?")) return;
+    if (!confirm("この Pi にローカル AI(Ollama)を入れます。数分間、見回りと画面が止まります。よろしいですか?")) return;
     try { await api("/api/admin/update", { tag: "v" + OV.version, ai: true }); toast("受け付けました。「更新」タブで進み具合が見られます"); ATAB = "update"; render(); } catch (e) { toast(e.message, true); }
   };
   if (L.running) {

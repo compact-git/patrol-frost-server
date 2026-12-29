@@ -7,7 +7,7 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 async function api(path, body) {
   const opt = body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json", "X-PFS": "1" }, body: JSON.stringify(body) };
   let r;
-  try { r = await fetch(path, opt); } catch (e) { throw Object.assign(new Error("サーバーにつながりません。Pi が動いているか確かめてください。"), { status: 0 }); }
+  try { r = await fetch(path, opt); } catch (e) { throw Object.assign(new Error("サーバーにつながりません。しばらく待ってから開き直してください(続くときは管理者に知らせてください)。"), { status: 0 }); }
   let j = {};
   try { j = await r.json(); } catch (e) { /* 空 */ }
   if (!r.ok) throw Object.assign(new Error(j.error || `エラー(${r.status})`), { status: r.status, data: j });
