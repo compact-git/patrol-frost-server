@@ -455,7 +455,8 @@ class H(BaseHTTPRequestHandler):
                 "summaries": aitools.summaries(acc["id"]), "summary_running": acc["id"] in SUM_RUNNING,
                 "trial": aitools.trial_state(acc["id"]), "weights": {"skip": ai.SKIP_SCORE, "conf": ai.CONF_MIN},
                 "forward": {"to": prefs.get("summary_to") or "", "on": bool(prefs.get("summary_forward") and prefs.get("summary_to")),
-                            "smtp": prefs.get("summary_smtp") or aitools.smtp_guess(acc), "tag": aitools.SUBJECT_TAG,
+                            "smtp": prefs.get("summary_smtp") or aitools.smtp_guess(acc), "tag": aitools.subject_tag(prefs),
+                            "tag_default": aitools.SUBJECT_TAG, "from_name": aitools.from_name(prefs), "from_default": aitools.FROM_NAME,
                             "pending": aitools._pending.get(acc["id"], {}).get("to", "") if aitools._pending.get(acc["id"], {}).get("exp", 0) > time.time() else "",
                             "username": acc["username"] or acc["email"]}}
 
@@ -486,6 +487,13 @@ class H(BaseHTTPRequestHandler):
                         raise ApiError(400, "点数は数字で入れてください")
             if "summary" in b:
                 prefs["summary"] = bool(b["summary"])
+            try:
+                if "summary_from_name" in b:
+                    prefs["summary_from_name"] = aitools.clean_label(b["summary_from_name"], "差出人の名前", 60)
+                if "summary_subject_tag" in b:
+                    prefs["summary_subject_tag"] = aitools.clean_label(b["summary_subject_tag"], "件名の頭", 40)
+            except ValueError as e:
+                raise ApiError(400, str(e))
             if "summary_mail" in b:
                 prefs["summary_mail"] = bool(b["summary_mail"]) and acc["protocol"] == "imap"
             store.save_prefs(aid, prefs)

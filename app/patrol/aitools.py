@@ -269,8 +269,9 @@ def make_summary(acc_id, manual=False):
 def _append_summary(acc, pw, d):
     msg = EmailMessage()
     when = time.strftime("%m/%d %H:%M")
-    msg["Subject"] = f"{SUBJECT_TAG} {when}(新しいメール {d['count']} 通)"
-    msg["From"] = email.utils.formataddr(("Patrol Frost(メールの要約)", acc["email"]))
+    prefs = store.acc_prefs(acc)
+    msg["Subject"] = f"{subject_tag(prefs)} {when}(新しいメール {d['count']} 通)"
+    msg["From"] = email.utils.formataddr((from_name(prefs), acc["email"]))
     msg["To"] = acc["email"]
     msg["Date"] = email.utils.formatdate(localtime=True)
     msg["Message-ID"] = email.utils.make_msgid(domain="patrol-frost.local")
@@ -346,7 +347,26 @@ import ssl  # noqa: E402
 
 from mailutil import domain_of, is_gmail_host  # noqa: E402
 
-SUBJECT_TAG = "[Patrol/要約]"
+SUBJECT_TAG = "[Patrol/要約]"                # 件名の頭の既定(利用者ごとに変えられる:summary_subject_tag)
+FROM_NAME = "Patrol Frost(メールの要約)"     # 差出人の名前の既定(summary_from_name)
+
+
+def subject_tag(prefs):
+    return (prefs or {}).get("summary_subject_tag") or SUBJECT_TAG
+
+
+def from_name(prefs):
+    return (prefs or {}).get("summary_from_name") or FROM_NAME
+
+
+def clean_label(v, what, limit):
+    """差出人の名前・件名の頭:改行や制御文字は入れさせない。空なら既定に戻す。"""
+    v = re.sub(r"\s+", " ", str(v or "")).strip()
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in v):
+        raise ValueError(f"{what}に使えない文字があります")
+    if len(v) > limit:
+        raise ValueError(f"{what}は {limit} 文字までです")
+    return v
 EMAIL_RE = re.compile(r"^[^@\s]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$")
 SMTP_TIMEOUT = 30
 _pending = {}      # acc_id -> {"to", "smtp", "pw_enc", "hash", "exp", "tries"}
@@ -413,10 +433,10 @@ def _smtp_send(acc, smtp, pw, msg):
             pass
 
 
-def _mail(acc, to, subject, body):
+def _mail(acc, to, subject, body, prefs=None):
     msg = EmailMessage()
     msg["Subject"] = subject
-    msg["From"] = email.utils.formataddr(("Patrol Frost(メールの要約)", acc["email"]))
+    msg["From"] = email.utils.formataddr((from_name(prefs if prefs is not None else store.acc_prefs(acc)), acc["email"]))
     msg["To"] = to
     msg["Date"] = email.utils.formatdate(localtime=True)
     msg["Message-ID"] = email.utils.make_msgid(domain="patrol-frost.local")
@@ -434,7 +454,7 @@ def start_forward(acc_id, to, smtp_in, smtp_pw=""):
     smtp = clean_smtp(smtp_in, acc)
     pw = smtp_pw or store.dec(acc["pw_enc"])
     code = f"{secrets.randbelow(1000000):06d}"
-    msg = _mail(acc, to, f"{SUBJECT_TAG} 確認の番号 {code}",
+    msg = _mail(acc, to, f"{subject_tag(store.acc_prefs(acc))} 確認の番号 {code}",
                 f"Patrol Frost Server の「メールの要約」の送り先に、このアドレスが登録されようとしています。\n\n"
                 f"確認の番号:{code}\n\n個人用画面の「AI」タブに、この番号を入れてください(30 分で無効になります)。\n"
                 f"心当たりがないときは、このメールを捨ててください(何も起きません)。\n\n登録しようとしているアカウント:{acc['email']}")
@@ -481,5 +501,5 @@ def forward_summary(acc, prefs, d):
     when = time.strftime("%m/%d %H:%M")
     body = (d["text"] + f"\n\n--\n{acc['email']} に届いたメールを、Patrol Frost Server が AI でまとめました("
             + ai.MODE_NAMES.get(d["mode"], "") + ")。AI のまとめには間違いがあることがあります。大事なメールは元のメールで確かめてください。")
-    _smtp_send(acc, smtp, pw, _mail(acc, to, f"{SUBJECT_TAG} {when}(新しいメール {d['count']} 通)", body))
+    _smtp_send(acc, smtp, pw, _mail(acc, to, f"{subject_tag(prefs)} {when}(新しいメール {d['count']} 通)", body, prefs))
     return to

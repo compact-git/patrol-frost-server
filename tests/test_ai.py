@@ -206,6 +206,15 @@ class T(unittest.TestCase):
             self.assertEqual(d.get("sent_to"), "me@gmail.example")
             self.assertEqual(got[-1][0], ["me@gmail.example"])
             self.assertIn("X-Patrol-Frost: summary", got[-1][1])
+            prefs = store.acc_prefs(store.account(self.acc))
+            prefs.update(summary_from_name="うちのメール係", summary_subject_tag="【家のメール】")
+            store.save_prefs(self.acc, prefs)
+            aitools.make_summary(self.acc, manual=True)
+            m = em.message_from_string(got[-1][1])
+            self.assertTrue(str(em.header.make_header(em.header.decode_header(m["Subject"]))).startswith("【家のメール】 "))
+            self.assertIn("うちのメール係", str(em.header.make_header(em.header.decode_header(m["From"]))))
+            with self.assertRaises(ValueError):
+                aitools.clean_label("x" * 61, "差出人の名前", 60)
         finally:
             c.stop()
 

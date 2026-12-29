@@ -565,6 +565,10 @@ async function paneAI() {
     <label class="switch"><input type="checkbox" id="sum" ${p.summary ? "checked" : ""}>毎日の要約を作る(上で AI を選んでいるときだけ)</label>
     <label class="switch"><input type="checkbox" id="summ" ${p.summary_mail ? "checked" : ""} ${imap ? "" : "disabled"}>このアカウントの受信箱にも入れる(件名「${esc(a.forward.tag)} …」)${imap ? "" : '<span class="badge warn" style="margin-left:6px">IMAP 専用</span>'}</label>
     ${imap ? "" : '<p class="muted" style="font-size:13px;margin-top:0">POP は受け取るだけの方式なので、受信箱には入れられません。下の「ほかのアドレスへ送る」を使ってください。</p>'}
+    <h3>要約のメールの差出人の名前と件名</h3>
+    <div class="row"><div><label>差出人の名前(空にすると「${esc(a.forward.from_default)}」)</label><input type="text" id="sfrom" maxlength="60" value="${esc(a.forward.from_name)}"></div>
+      <div><label>件名の頭(空にすると「${esc(a.forward.tag_default)}」)</label><input type="text" id="stag" maxlength="40" value="${esc(a.forward.tag)}"></div></div>
+    <p class="muted" style="font-size:13px;margin-top:4px">件名は「${esc(a.forward.tag)} 12/29 18:00(新しいメール 5 通)」のようになります。Gmail などのフィルタで振り分けている場合は、件名の頭を変えたらフィルタの条件も変えてください。差出人のアドレスは、このアカウントのアドレスのままです。</p>
     <h3>ほかのアドレスへ送る(Gmail など)</h3>
     ${a.forward.on ? `<div class="tip"><b>送り先:${esc(a.forward.to)}</b> ✓ 確認済み<br>このアカウントの送信サーバー(${esc(a.forward.smtp.host)}:${a.forward.smtp.port})から、件名「${esc(a.forward.tag)} 日時(新しいメール N 通)」で送ります。Gmail ならフィルタでこの件名にラベルを付けられます。
         <div class="actions"><button id="fwstop" class="danger">送るのをやめる</button></div></div>`
@@ -624,7 +628,7 @@ async function paneAI() {
     if (a.cloud[m] && !(p.ai_consent && p.ai_consent_mode === m)) return toast(`${a.cloud[m].name} を試すには、上で選んで同意し、保存してください`, true);
     try { await api("/api/ai/trial", { mode: m, n: +$("#trn").value }); toast("始めました"); paneAI(); } catch (e) { toast(e.message, true); }
   };
-  $("#sumsave").onclick = async () => { try { await api("/api/ai/prefs", { summary: $("#sum").checked, summary_mail: $("#summ").checked }); toast("保存しました"); paneAI(); } catch (e) { toast(e.message, true); } };
+  $("#sumsave").onclick = async () => { try { await api("/api/ai/prefs", { summary: $("#sum").checked, summary_mail: $("#summ").checked, summary_from_name: $("#sfrom").value, summary_subject_tag: $("#stag").value }); toast("保存しました"); paneAI(); } catch (e) { toast(e.message, true); } };
   const fws = $("#fwsend");
   if (fws) fws.onclick = async () => {
     fws.disabled = true;
