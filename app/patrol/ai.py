@@ -234,6 +234,13 @@ class AIError(Exception):
     pass
 
 
+class TooLarge(AIError):
+    """一度に送れる量(トークン)を超えた。limit / requested が分かれば入れる。"""
+    def __init__(self, msg, limit=0, requested=0):
+        super().__init__(msg)
+        self.limit, self.requested = limit, requested
+
+
 def _post(url, body, headers, timeout):
     req = urllib.request.Request(url, data=json.dumps(body, ensure_ascii=False).encode("utf-8"),
                                  headers={"Content-Type": "application/json", **UA, **headers}, method="POST")
@@ -245,6 +252,10 @@ def _post(url, body, headers, timeout):
             msg = e.read().decode("utf-8", "replace")[:300]
         except OSError:
             msg = ""
+        big = re.search(r"Limit (\d+), Requested (\d+)", msg)
+        if e.code == 413 or (big and re.search(r"too large|reduce your message", msg, re.I)):
+            raise TooLarge("一度に AI へ送れる量を超えました(メールが多いか長すぎます)",
+                           int(big.group(1)) if big else 0, int(big.group(2)) if big else 0) from None
         if e.code == 429:
             raise AIError("回数の上限に達しました(しばらく待つと戻ります)") from None
         if e.code == 401 or (e.code == 403 and re.search(r"api.?key|invalid|unauthori|permission", msg, re.I)):
@@ -462,13 +473,50 @@ SYSTEM_SUM = """あなたは家族のメール係です。届いたメールの�
 1 通ごとに「差出人:要点」を 1 行で。全体で 600 文字以内。迷惑メールらしいものには「(あやしい)」と付ける。"""
 
 
-def summarize(mode, items, s=None, key=None):
-    """items: [{from, from_name, subject, body}] 戻り値: 要約の文章。"""
-    limit = 15 if mode == "local" else 40
-    chars = 250 if mode == "local" else 600
+# 要約で AI に渡す文字数の目安(日本語はおよそ 1 文字 = 1 トークン)。
+# Groq の無料枠は 1 分あたりのトークン(gpt-oss-120b は 8,000。答えの分も数える)があるので小さめに。
+SUM_BUDGET = {"local": 2600, "gemini": 24000, "groq": 3800}
+SUM_MAX_MAILS = {"local": 15, "gemini": 40, "groq": 25}
+SUM_MAX_BODY = {"local": 250, "gemini": 600, "groq": 400}
+
+
+def _sum_input(mode, items, budget):
+    """決まった文字数に収まるように、通数と本文の長さを減らして一覧を作る。"""
+    one = lambda it: f"差出人: {(it.get('from_name') or '')[:40]} <{(it.get('from') or '')[:60]}>\n   件名: {(it.get('subject') or '')[:80]}\n   本文: "
+    limit = min(len(items), SUM_MAX_MAILS.get(mode, 40))
+    while limit > 1 and sum(len(one(it)) + 8 for it in items[:limit]) > budget * 0.7:
+        limit -= 1          # 差出人と件名だけで目安の 7 割を超えるなら、通数を減らす
+    head = sum(len(one(it)) + 8 for it in items[:limit])
+    chars = max(0, min(SUM_MAX_BODY.get(mode, 600), (budget - head) // max(limit, 1)))
     lines = []
     for i, it in enumerate(items[:limit], 1):
         body = re.sub(r"\s+", " ", it.get("body") or "").strip()[:chars]
-        lines.append(f"{i}. 差出人: {it.get('from_name') or ''} <{it.get('from') or ''}>\n   件名: {it.get('subject') or ''}\n   本文: {body}")
-    more = f"\n(ほかに {len(items) - limit} 通あります。件名だけ:" + "、".join((x.get('subject') or '')[:30] for x in items[limit:limit + 30]) + ")" if len(items) > limit else ""
-    return chat(mode, SYSTEM_SUM, "\n".join(lines) + more, False, s, 900, key)
+        lines.append(f"{i}. {one(it)}{body}")
+    more = ""
+    if len(items) > limit:
+        room = max(0, budget - sum(len(x) + 1 for x in lines) - 40)
+        subs = []
+        for x in items[limit:]:
+            t = (x.get("subject") or "")[:30]
+            if sum(len(y) + 1 for y in subs) + len(t) > room:
+                break
+            subs.append(t)
+        more = f"\n(ほかに {len(items) - limit} 通あります。" + (("件名だけ:" + "、".join(subs)) if subs else "件名は省きます") + ")"
+    return "\n".join(lines) + more
+
+
+def summarize(mode, items, s=None, key=None):
+    """items: [{from, from_name, subject, body}] 戻り値: 要約の文章。
+    一度に送れる量を超えたと言われたら、言われた上限に合わせて減らしてもう一度だけ送る。"""
+    budget = SUM_BUDGET.get(mode, 8000)
+    for attempt in range(3):
+        try:
+            return chat(mode, SYSTEM_SUM, _sum_input(mode, items, budget), False, s, 900, key)
+        except TooLarge as e:
+            if attempt == 2 or budget < 600:
+                raise AIError("メールが多すぎて、この AI では一度に要約できませんでした"
+                              "(AI の「要約」で Gemini かローカル AI を選ぶと、まとめられることがあります)") from None
+            if e.limit and e.requested > e.limit:
+                budget = int(budget * e.limit / e.requested * 0.75)
+            else:
+                budget //= 2

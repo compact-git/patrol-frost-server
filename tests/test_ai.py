@@ -237,3 +237,24 @@ class T(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_summary_fits_groq_limit():
+    """Groq の 1 分あたりのトークンの上限(413)に当たらないよう、要約の入力を小さくし、言われたら減らして送り直す。"""
+    import ai
+    items = [{"from": f"n{i}@example.jp", "from_name": "お知らせ", "subject": "ご利用明細" * 4, "body": "本文" * 2000} for i in range(60)]
+    assert len(ai._sum_input("groq", items, ai.SUM_BUDGET["groq"])) <= ai.SUM_BUDGET["groq"]
+    sent = []
+    orig = ai.chat
+
+    def fake(mode, system, user, json_out, s, max_tokens, key):
+        sent.append(len(user))
+        if len(user) > 2000:
+            raise ai.TooLarge("too large", 8000, 14982)
+        return "要約"
+    ai.chat = fake
+    try:
+        assert ai.summarize("groq", items, {}, "k") == "要約"
+    finally:
+        ai.chat = orig
+    assert len(sent) == 2 and sent[1] < 2000

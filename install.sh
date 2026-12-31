@@ -12,7 +12,7 @@
 # Copyright (c) compact — MIT License
 set -euo pipefail
 
-VERSION=1.3.6
+VERSION=1.3.7
 REPO=compact-git/patrol-frost-server
 TAG="v$VERSION"
 PORT=""
