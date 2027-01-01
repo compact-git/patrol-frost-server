@@ -258,3 +258,9 @@ def test_summary_fits_groq_limit():
     finally:
         ai.chat = orig
     assert len(sent) == 2 and sent[1] < 2000
+
+
+def test_summary_blank_lines():
+    import ai
+    t = ai.tidy_summary("【大事そう】なし\n【お知らせ・明細】\nAmazon:【重要】お支払い\n【広告・メルマガ】3件")
+    assert t == "【大事そう】なし\n\n【お知らせ・明細】\nAmazon:【重要】お支払い\n\n【広告・メルマガ】3件"

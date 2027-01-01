@@ -585,7 +585,7 @@ async function paneAI() {
       <div id="fwcode" class="${a.forward.pending ? "" : "hidden"}"><label>届いた確認の番号(6 けた)</label><div class="row"><div style="max-width:200px"><input type="text" id="fwnum" inputmode="numeric" maxlength="6"></div><div><button class="primary" id="fwok">確かめる</button></div></div></div>`}
     <div class="actions"><button class="primary" id="sumsave">保存</button><button id="sumnow" ${a.active === "off" || a.summary_running ? "disabled" : ""}>${a.summary_running ? "要約を作っています…" : "今すぐ要約を作る"}</button></div>
     ${a.summaries.length ? a.summaries.map((x) => `<div class="tip ${x.error ? "ng" : ""}"><b>${fmtTime(x.ts)}</b>${x.error ? ` 作れませんでした:${esc(x.error)}` : ` ・ 新しいメール ${x.count} 通${x.acted ? `・迷惑メール ${x.acted} 通` : ""}${x.mailed ? " ・ 受信箱にも入れました" : ""}${x.mail_error ? ` ・ 受信箱に入れられませんでした(${esc(x.mail_error)})` : ""}${x.sent_to ? ` ・ ${esc(x.sent_to)} へ送りました` : ""}${x.send_error ? ` ・ 送れませんでした(${esc(x.send_error)})` : ""}
-      <div style="white-space:pre-wrap;margin-top:6px">${esc(x.text)}</div>`}</div>`).join("") : '<p class="muted">まだ要約はありません。</p>'}
+      <div style="white-space:pre-wrap;margin-top:6px">${esc(String(x.text || "").replace(/[ \t]*\n*[ \t]*(?=【(?:大事|お知らせ|広告))/g, "\n\n").replace(/^\n+/, "").replace(/\n{3,}/g, "\n\n"))}</div>`}</div>`).join("") : '<p class="muted">まだ要約はありません。</p>'}
     <p class="muted" style="font-size:13px">AI のまとめには間違いがあることがあります。大事なメールは元のメールで確かめてください。</p>
   </div>`;
   const showConsent = () => {

@@ -470,7 +470,7 @@ SYSTEM_SUM = """あなたは家族のメール係です。届いたメールの�
 【大事そう・返事が要りそう】…(無ければ「なし」)
 【お知らせ・明細】…
 【広告・メルマガ】…(件数と主な差出人だけ)
-1 通ごとに「差出人:要点」を 1 行で。全体で 600 文字以内。迷惑メールらしいものには「(あやしい)」と付ける。"""
+【】の見出しのあいだには空の行を 1 行入れる。1 通ごとに「差出人:要点」を 1 行で。全体で 600 文字以内。迷惑メールらしいものには「(あやしい)」と付ける。"""
 
 
 # 要約で AI に渡す文字数の目安(日本語はおよそ 1 文字 = 1 トークン)。
@@ -505,13 +505,20 @@ def _sum_input(mode, items, budget):
     return "\n".join(lines) + more
 
 
+def tidy_summary(text):
+    """【大事そう…】【お知らせ…】【広告…】の見出しの前に空の行を 1 行ずつ入れて、読みやすくする。"""
+    text = (text or "").replace("\r\n", "\n").strip()
+    text = re.sub(r"[ \t]*\n*[ \t]*(?=【(?:大事|お知らせ|広告))", "\n\n", text).strip()
+    return re.sub(r"\n{3,}", "\n\n", text)
+
+
 def summarize(mode, items, s=None, key=None):
     """items: [{from, from_name, subject, body}] 戻り値: 要約の文章。
     一度に送れる量を超えたと言われたら、言われた上限に合わせて減らしてもう一度だけ送る。"""
     budget = SUM_BUDGET.get(mode, 8000)
     for attempt in range(3):
         try:
-            return chat(mode, SYSTEM_SUM, _sum_input(mode, items, budget), False, s, 900, key)
+            return tidy_summary(chat(mode, SYSTEM_SUM, _sum_input(mode, items, budget), False, s, 900, key))
         except TooLarge as e:
             if attempt == 2 or budget < 600:
                 raise AIError("メールが多すぎて、この AI では一度に要約できませんでした"
